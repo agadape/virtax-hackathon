@@ -25,6 +25,11 @@ export async function capture(client, machine, options = {}, whileHeld = async (
   return { point, heldMs: Math.round(performance.now() - began), source: after };
 }
 
-export async function fork(client, point, options = {}) {
-  return client.machine.create({ ...options, from: await client.image.point(point) }, { wait: true });
+/** Makes a machine and answers with it once it runs. */
+export async function start(client, options) {
+  const { arrived, calledOff, why } = await client.machine.create(options, { wait: true });
+  if (!arrived) throw new Error(`the machine did not start: ${calledOff ? why : "something else was asked of it"}`);
+  return arrived;
 }
+
+export const fork = async (client, point, options = {}) => start(client, { ...options, from: await client.image.point(point) });

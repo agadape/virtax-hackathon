@@ -3,7 +3,7 @@
 // agent does not know must not run.
 import { readFileSync } from "node:fs";
 import { GiB, connect } from "virtax";
-import { capture, fork, report } from "../cli/guard.js";
+import { capture, fork, report, start } from "../cli/guard.js";
 
 const client = await connect();
 const network = await client.network.get(process.env.NET);
@@ -33,10 +33,10 @@ for (const t of cases.filter((t) => !only || t.name.includes(only))) {
   const say = (...a) => console.log("RESULT", `[${t.name}]`, ...a);
   const problems = [], made = [];
   try {
-    const source = await client.machine.create({
+    const source = await start(client, {
       name: t.name, from: await client.image.oci(t.image), command: t.command, env: t.env, devices: devices(),
       ...(t.memory ? { memory: t.memory } : {}), services: t.agent === false ? [] : [{ service: "forkaudit", config: {} }],
-    }, { wait: true });
+    });
     made.push(source);
     await sleep(8000);
     let before = [], point, heldMs = 0;
