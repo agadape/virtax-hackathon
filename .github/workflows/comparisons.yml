@@ -1,0 +1,89 @@
+# Spike: what else works on the runner? Measured, not assumed.
+name: comparisons
+on:
+  workflow_dispatch:
+  push:
+    paths: [".github/workflows/comparisons.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: comparisons
+  cancel-in-progress: true
+
+jobs:
+  comparisons:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Probe the host
+        run: |
+          uname -r
+          lscpu | grep -E "Model name|Virtualization|Hypervisor" || true
+          free -h; df -h /
+          grep -E "CONFIG_(MAPPING_DIRTY_HELPERS|USERFAULTFD|KVM|KVM_INTEL|KVM_AMD|MODULE_SIG_FORCE)[= ]" "/boot/config-$(uname -r)" || true
+          mokutil --sb-state || true
+          sudo modprobe kvm_intel || sudo modprobe kvm_amd || true
+          ls -l /dev/kvm
+
+      - name: Let the installer reach this host over SSH
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openssh-server jq
+          sudo systemctl start ssh
+          chmod go-w "$HOME"
+          install -d -m 700 ~/.ssh
+          ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519
+          cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys
+          chmod 600 ~/.ssh/authorized_keys
+          IP=$(ip -j route get 1.1.1.1 | jq -r '.[0].prefsrc')
+          CARD=$(ip -j route get 1.1.1.1 | jq -r '.[0].dev')
+          echo "IP=$IP" >> "$GITHUB_ENV"
+          echo "CARD=$CARD" >> "$GITHUB_ENV"
+          ssh-keyscan -H "$IP" >> ~/.ssh/known_hosts
+          ssh "$USER@$IP" 'sudo -n true' && echo "ssh and sudo ok on $CARD"
+
+      - name: Open forwarding for machines
+        run: |
+          sudo sysctl -w net.ipv4.conf.all.rp_filter=2
+          sudo iptables -I FORWARD -s 10.64.0.0/10 -j ACCEPT
+          sudo iptables -I FORWARD -d 10.64.0.0/10 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+
+      - name: Install virtax
+        run: |
+          mkdir -p ~/virtax && cd ~/virtax
+          BASE=https://storage.googleapis.com/virtax-releases/latest
+          BIN=virtax-install-linux-x86_64
+          curl -fsSLO "$BASE/$BIN"
+          curl -fsSLO "$BASE/SHA256SUMS"
+          grep " $BIN\$" SHA256SUMS | sha256sum -c
+          install -m 755 "$BIN" virtax-install
+          ./virtax-install init --example single-node
+          sed -i "s/ubuntu@192\.0\.2\.10/$USER@$IP/; s/192\.0\.2\.10/$IP/g; s/^outside = .*/outside = \"$CARD\"/" cluster.toml
+          grep -vE '^\s*(#|$)' cluster.toml
+          ./virtax-install up cluster.toml --dry-run
+          time ./virtax-install up cluster.toml
+
+      - name: Tools and network
+        run: |
+          sudo apt-get install -y -qq clang libbpf-dev "linux-tools-$(uname -r)" >/dev/null
+          curl -fsSL https://storage.googleapis.com/virtax-releases/install-vx.sh | sh >/dev/null
+          echo "::add-mask::$(cat ~/virtax/.virtax-state/api-key)"
+          . spikes/lib.sh
+          echo "NET=$(vx network create --name n --json | jq -r .id)" >> "$GITHUB_ENV"
+
+      - name: Random values across forks
+        if: "!cancelled()"
+        timeout-minutes: 8
+        run: bash spikes/twins.sh
+
+      - name: Memory shared between forks
+        if: "!cancelled()"
+        timeout-minutes: 8
+        run: bash spikes/memory.sh
+
+      - name: Processor sharing
+        if: "!cancelled()"
+        timeout-minutes: 8
+        run: bash spikes/duel.sh
