@@ -1,0 +1,90 @@
+// The forkaudit agent is a virtax guest service. It holds the application still
+// from before a snapshot until its copied random generators have fresh state.
+package main
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+)
+
+// firstString is the first length-delimited field of a protobuf message:
+// ConfigureRequest.config, the only thing the agent reads from virtax's messages.
+func firstString(b []byte) []byte {
+	for len(b) > 0 {
+		tag, n := binary.Uvarint(b)
+		if n <= 0 {
+			return nil
+		}
+		b = b[n:]
+		v, n := binary.Uvarint(b)
+		if n <= 0 {
+			return nil
+		}
+		b = b[n:]
+		if tag&7 != 2 {
+			continue
+		}
+		if v > uint64(len(b)) {
+			return nil
+		}
+		if tag>>3 == 1 {
+			return b[:v]
+		}
+		b = b[v:]
+	}
+	return nil
+}
+
+func (g *guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if len(body) >= 5 { // gRPC's frame: a flag and a length
+		body = body[5:]
+	}
+	answer, status := []byte{8, 1}, "0"
+	switch r.URL.Path[strings.LastIndexByte(r.URL.Path, '/')+1:] {
+	case "Configure":
+		g.configure(firstString(body))
+	case "Hook":
+		moment := byte(0)
+		if len(body) >= 2 {
+			moment = body[1]
+		}
+		switch moment {
+		case 0:
+			g.beforeCapture()
+		case 1:
+			g.afterFork()
+		case 2:
+			g.afterWake()
+		}
+	case "Release":
+		answer, _ = json.Marshal(g.release("the host asked"))
+	case "Report":
+		answer, _ = json.Marshal(g.now())
+	default:
+		answer, status = nil, "12"
+	}
+	w.Header().Set("Content-Type", "application/grpc")
+	w.Header().Set("Trailer", "Grpc-Status")
+	w.Write(append(binary.BigEndian.AppendUint32([]byte{0}, uint32(len(answer))), answer...))
+	w.Header().Set("Grpc-Status", status)
+}
+
+func main() {
+	path := os.Args[len(os.Args)-1]
+	os.Remove(path)
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		panic(err)
+	}
+	g := &guard{report: report{State: "idle"}, libraries: map[string]string{}}
+	go g.learnLibraries()
+	protocols := new(http.Protocols)
+	protocols.SetUnencryptedHTTP2(true)
+	panic((&http.Server{Handler: g, Protocols: protocols}).Serve(listener))
+}

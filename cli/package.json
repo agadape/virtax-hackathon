@@ -1,0 +1,9 @@
+{
+  "name": "forkaudit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": { "forkaudit": "./forkaudit.js" },
+  "engines": { "node": ">=22" },
+  "dependencies": { "virtax": "0.1.18" }
+}
