@@ -75,6 +75,9 @@ func (g *guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/grpc")
 	w.Header().Set("Trailer", "Grpc-Status")
 	w.Write(append(binary.BigEndian.AppendUint32([]byte{0}, uint32(len(answer))), answer...))
+	// Sent now, the answer has no content-length. virtax's init passes that header on
+	// with a body it has wrapped anew, whose length is another, and the call breaks.
+	w.(http.Flusher).Flush()
 	w.Header().Set("Grpc-Status", status)
 }
 
@@ -90,6 +93,7 @@ func (l lines) Write(b []byte) (int, error) {
 
 func main() {
 	if console, err := os.OpenFile("/dev/kmsg", os.O_WRONLY, 0); err == nil {
+		os.WriteFile("/proc/sys/kernel/printk_devkmsg", []byte("on\n"), 0) // not ten lines in five seconds
 		log.SetOutput(lines{console}) // the only place in a machine where anyone can read it
 		log.SetPrefix("forkaudit: ")
 		log.SetFlags(0)
