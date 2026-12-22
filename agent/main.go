@@ -6,9 +6,11 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
+	"runtime/debug"
 	"strings"
 )
 
@@ -76,6 +78,12 @@ func (g *guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func main() {
+	if console, err := os.OpenFile("/dev/kmsg", os.O_WRONLY, 0); err == nil {
+		log.SetOutput(console) // the only place in a machine where anyone can read it
+		log.SetPrefix("forkaudit: ")
+		log.SetFlags(0)
+		debug.SetCrashOutput(console, debug.CrashOptions{})
+	}
 	path := os.Args[len(os.Args)-1]
 	os.Remove(path)
 	listener, err := net.Listen("unix", path)
