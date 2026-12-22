@@ -8,8 +8,10 @@ import { capture, fork, report, start } from "../cli/guard.js";
 const client = await connect();
 const network = await client.network.get(process.env.NET);
 const nodeApp = readFileSync(new URL("app.js", import.meta.url), "utf8"), pyApp = readFileSync(new URL("app.py", import.meta.url), "utf8");
-const node = (tag, more = {}) => ({ image: `docker.io/library/node:${tag}`, command: ["node", "-e", nodeApp], env: { SRC: nodeApp, ...more } });
-const python = (tag) => ({ image: `docker.io/library/python:${tag}`, command: ["python", "-c", pyApp], env: {} });
+// The machine outlives the program, so that a program that died can be asked why.
+const keep = (run) => ["sh", "-c", `${run} 2>/tmp/errors; echo "ended with $?" >>/tmp/errors; sleep 9999`];
+const node = (tag, more = {}) => ({ image: `docker.io/library/node:${tag}`, command: keep('node -e "$SRC"'), env: { SRC: nodeApp, ...more } });
+const python = (tag) => ({ image: `docker.io/library/python:${tag}`, command: keep('python -c "$SRC"'), env: { SRC: pyApp } });
 const cases = [
   { name: "node22 without agent", ...node("22-alpine"), agent: false, expect: "copied" },
   { name: "node20", ...node("20-alpine") },
@@ -27,9 +29,9 @@ const lines = async (m) => {
   const ran = await client.machine.exec(m, ["cat", "/tmp/ticks"]);
   return Buffer.from(ran.output).toString().split("\n").slice(0, -1);
 };
-const only = process.argv[2];
+const only = process.argv[2], again = Number(process.argv[3] ?? 1);
 let failed = 0;
-for (const t of cases.filter((t) => !only || t.name.includes(only))) {
+for (const t of cases.filter((t) => !only || only.split(",").some((o) => t.name.includes(o))).flatMap((t) => Array(again).fill(t))) {
   const say = (...a) => console.log("RESULT", `[${t.name}]`, ...a);
   const problems = [], made = [];
   try {
@@ -51,6 +53,10 @@ for (const t of cases.filter((t) => !only || t.name.includes(only))) {
     for (let i = 0; i < 3; i++) { const f = await fork(client, point, { name: `${t.name} ${i}`, devices: devices() }); forks.push(f); made.push(f); }
     await sleep(4000);
     const runs = [];
+    for (const [i, m] of [source, ...forks].entries()) {
+      const { output } = await client.machine.exec(m, ["sh", "-c", "cat /tmp/errors; dmesg | grep -iE 'killed process|segfault|general protection|trap ' | tail -5"]);
+      if (output.length) problems.push(`the program in machine ${i}: ${Buffer.from(output).toString().slice(0, 1500)}`);
+    }
     for (const m of [source, ...forks]) runs.push(await lines(m));
     if (t.agent === false) { let n = 0; while (runs.every((r) => r[n] === runs[0][n] && n < r.length)) n++; before = { length: Math.max(0, n - 400) }; }
     else for (const [i, f] of forks.entries()) {

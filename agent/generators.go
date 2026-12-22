@@ -36,7 +36,15 @@ func (p *process) scan(deadline time.Time) ([]target, uint64, error) {
 	var mu sync.Mutex
 	var found []target
 	caches, arrays := map[uint64]bool{}, map[uint64]bool{}
-	add := func(t target) { mu.Lock(); found = append(found, t); mu.Unlock() }
+	known := map[uint64]bool{}
+	add := func(t target) { // once, however many old copies of a variable still lie about
+		mu.Lock()
+		if !known[t.at] {
+			known[t.at] = true
+			found = append(found, t)
+		}
+		mu.Unlock()
+	}
 	read, err := p.each(deadline, func(b block) {
 		for i := 0; i < b.fresh; i++ {
 			at := b.at + uint64(i)*8
@@ -46,7 +54,7 @@ func (p *process) scan(deadline time.Time) ([]target, uint64, error) {
 				add(target{kind: kindOpenSSL, pid: p.pid, at: at})
 			case w[0] == intCache && len(w) > 2 && (w[1] == intCache || w[2] == intCache):
 				mu.Lock()
-				for _, back := range []uint64{40, 48} { // the object the length is in; one of them is its start
+				for _, back := range []uint64{40, 48, 56} { // the object the length is in; one of them is its start
 					arrays[at-back] = true
 				}
 				mu.Unlock()
@@ -145,7 +153,7 @@ func (p *process) typedArray(variable, length uint64) uint64 {
 	if err != nil {
 		return 0
 	}
-	for i := 4; i <= 6; i++ { // byte_length, in Node 20 and 22 a word of flags, length, external_pointer, base_pointer
+	for i := 4; i <= 7; i++ { // byte_length, in Node 20 and 22 a word of flags, length, external_pointer, base_pointer
 		for _, next := range []int{i + 1, i + 2} {
 			if w[i] == length && w[next] == length && w[next+2] == 0 && p.writable.has(w[next+1]) && p.writable.has(w[next+1]+length-1) {
 				return w[next+1]

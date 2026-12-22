@@ -2,6 +2,9 @@
 name: machines
 on:
   workflow_dispatch:
+    inputs:
+      only: { description: "Names of cases, by commas", default: "" }
+      again: { description: "How many times", default: "1" }
   push:
     paths: ["agent/**", "cli/**", "test/**", ".github/workflows/machines.yml"]
 permissions:
@@ -90,4 +93,4 @@ jobs:
         run: |
           . spikes/lib.sh
           ln -s ../cli/node_modules test/node_modules
-          node test/machines.mjs
+          node test/machines.mjs "${{ inputs.only }}" "${{ inputs.again || 1 }}"
