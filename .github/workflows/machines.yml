@@ -53,6 +53,11 @@ jobs:
       - name: Build the agent
         run: |
           docker run --rm -v "$PWD/agent:/src" -w /src -e CGO_ENABLED=0 golang:1.25 sh -c 'gofmt -d . ; go vet . && go test . && go build -trimpath -ldflags=-s -buildvcs=false -o agent .'
+          docker run -d --name agent --privileged -v "$PWD/agent/agent:/agent:ro" -v /tmp/agent:/s alpine /agent /s/a.sock >/dev/null; sleep 2
+          for m in Hook Report Release Report; do
+            printf '\0\0\0\0\0' | sudo curl -sSi --http2-prior-knowledge --unix-socket /tmp/agent/a.sock -H 'content-type: application/grpc' -H 'te: trailers' --data-binary @- "http://localhost/forkaudit.Guard/$m" -o /tmp/answer; echo "SMOKE $m curl=$? $(tr -d '\0' < /tmp/answer | tr '\r\n' '  ')"
+          done
+          docker logs agent 2>&1 | sed 's/^/SMOKE /'; sudo dmesg | grep forkaudit | tail -40 | sed 's/^/SMOKE /' || true; docker rm -f agent >/dev/null
           docker run -d -p 5000:5000 registry:2 >/dev/null
           docker build -q -t localhost:5000/forkaudit:1 agent; sleep 2; docker push -q localhost:5000/forkaudit:1
           cd cli && npm install --no-audit --no-fund

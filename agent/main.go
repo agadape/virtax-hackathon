@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"io"
@@ -77,9 +78,19 @@ func (g *guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Grpc-Status", status)
 }
 
+// lines writes each line by itself: the kernel log refuses a long message whole.
+type lines struct{ to io.Writer }
+
+func (l lines) Write(b []byte) (int, error) {
+	for line := range bytes.Lines(b) {
+		l.to.Write(line[:min(len(line), 900)])
+	}
+	return len(b), nil
+}
+
 func main() {
 	if console, err := os.OpenFile("/dev/kmsg", os.O_WRONLY, 0); err == nil {
-		log.SetOutput(console) // the only place in a machine where anyone can read it
+		log.SetOutput(lines{console}) // the only place in a machine where anyone can read it
 		log.SetPrefix("forkaudit: ")
 		log.SetFlags(0)
 		debug.SetCrashOutput(console, debug.CrashOptions{})
