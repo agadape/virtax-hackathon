@@ -94,7 +94,8 @@ func (l lines) Write(b []byte) (int, error) {
 func main() {
 	if console, err := os.OpenFile("/dev/kmsg", os.O_WRONLY, 0); err == nil {
 		os.WriteFile("/proc/sys/kernel/printk_devkmsg", []byte("on\n"), 0) // not ten lines in five seconds
-		log.SetOutput(lines{console}) // the only place in a machine where anyone can read it
+		// The kernel log is the only place in a machine where anyone can read it.
+		log.SetOutput(lines{console})
 		log.SetPrefix("forkaudit: ")
 		log.SetFlags(0)
 		debug.SetCrashOutput(console, debug.CrashOptions{})

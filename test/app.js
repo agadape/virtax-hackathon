@@ -10,13 +10,14 @@ if (me === "main") {
 const doubles = Array.from({ length: 100 }, () => Array.from({ length: 64 }, Math.random));
 const typed = Array.from({ length: 100 }, () => Float64Array.from({ length: 64 }, Math.random));
 const buffers = Array.from({ length: 100 }, () => c.randomBytes(2048));
+for (let n = 0; n < 20; n++) buffers.push(Buffer.from(c.hkdfSync("sha256", "k", "s", String(n), 2048)), new Uint8Array(c.randomBytes(6144)));
 const sum = () => { const h = c.createHash("sha256"); for (const x of doubles) h.update(Float64Array.from(x)); for (const x of typed) h.update(x); for (const x of buffers) h.update(x); return h.digest("hex"); };
 const was = sum();
 const big = process.env.BIG && me === "main" ? Buffer.alloc(Number(process.env.BIG), 7) : null;
 let i = 0;
 setInterval(() => {
   const out = {
-    randomBytes: c.randomBytes(8).toString("hex"), randomUUID: c.randomUUID(),
+    randomBytes: c.randomBytes(8).toString("hex"), randomUUID: c.randomUUID(), randomInt: c.randomInt(2 ** 47),
     getRandomValues: Buffer.from(c.webcrypto.getRandomValues(new Uint8Array(8))).toString("hex"), "Math.random": Math.random(),
   };
   if (i % 5 === 0) out.ecKey = c.generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ format: "jwk" }).d;

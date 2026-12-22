@@ -32,6 +32,7 @@ type process struct {
 	files    []string
 	writable spans // private and writable: where generators live
 	code     spans // executable and from a file, never made while running
+	doubts   []error
 }
 
 func open(pid int) (*process, error) {

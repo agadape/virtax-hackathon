@@ -115,14 +115,25 @@ func (g *guard) beforeCapture() {
 		if err != nil {
 			g.refuse("process %d was not read whole: %v", pid, err)
 		}
+		for _, doubt := range p.doubts {
+			g.refuse("process %d: %v", pid, doubt)
+		}
 		g.report.ScannedMB += int(read >> 20)
 		g.held = append(g.held, targets...)
-		openssl := 0
+		openssl, script, crypto := 0, false, false
 		for _, t := range targets {
 			g.report.Found[t.kind]++
-			if t.kind == kindOpenSSL {
+			switch t.kind {
+			case kindOpenSSL:
 				openssl++
+			case kindV8:
+				script = true
+			case kindInt:
+				crypto = true
 			}
+		}
+		if openssl > 0 && !crypto && (script || filepath.Base(p.exe) == "node") {
+			g.warn("process %d is Node, and its crypto module was not found", pid)
 		}
 		if len(targets) == 0 && !supported {
 			g.warn("process %d (%s) has nothing the agent knows", pid, filepath.Base(p.exe))
@@ -159,7 +170,7 @@ func (g *guard) afterFork() {
 	g.report.Repaired, g.report.Kept = map[string]int{}, map[string]int{}
 	byProcess := map[int][]target{}
 	for _, t := range g.held {
-		if slices.Contains(g.config.Keep, t.kind) && t.kind != kindOpenSSL && t.kind != kindUUID {
+		if slices.Contains(g.config.Keep, t.kind) && (t.kind == kindV8 || t.kind == kindPython) {
 			g.report.Kept[t.kind]++
 			continue
 		}

@@ -13,6 +13,7 @@ import (
 const (
 	kindOpenSSL = "openssl"
 	kindUUID    = "node-uuid"
+	kindInt     = "node-random-int"
 	kindV8      = "v8-math"
 	kindPython  = "python-random"
 )
@@ -22,7 +23,7 @@ type target struct {
 	kind  string
 	pid   int
 	at    uint64 // what is written
-	state uint64 // v8: the generator's two words
+	state uint64 // v8: the generator's two words; node: the variable that holds the array
 	shift uint8  // v8: how a double is made of a word
 }
 
@@ -34,7 +35,7 @@ func fresh(n int) []byte { b := make([]byte, n); rand.Read(b); return b }
 func (p *process) scan(deadline time.Time) ([]target, uint64, error) {
 	var mu sync.Mutex
 	var found []target
-	caches := map[uint64]bool{}
+	caches, arrays := map[uint64]bool{}, map[uint64]bool{}
 	add := func(t target) { mu.Lock(); found = append(found, t); mu.Unlock() }
 	read, err := p.each(deadline, func(b block) {
 		for i := 0; i < b.fresh; i++ {
@@ -43,8 +44,12 @@ func (p *process) scan(deadline time.Time) ([]target, uint64, error) {
 			case w[0] == 0:
 			case p.isDRBG(w) && p.drbgCode(at):
 				add(target{kind: kindOpenSSL, pid: p.pid, at: at})
-			case p.isUUIDStore(w):
-				add(target{kind: kindUUID, pid: p.pid, at: w[0]})
+			case w[0] == intCache && len(w) > 2 && (w[1] == intCache || w[2] == intCache):
+				mu.Lock()
+				for _, back := range []uint64{40, 48} { // the object the length is in; one of them is its start
+					arrays[at-back] = true
+				}
+				mu.Unlock()
 			case isDoubles(w):
 				mu.Lock()
 				caches[at-8] = true
@@ -54,14 +59,29 @@ func (p *process) scan(deadline time.Time) ([]target, uint64, error) {
 			}
 		}
 	})
-	if err != nil || len(caches) == 0 {
+	if err != nil || len(caches)+len(arrays) == 0 {
 		return found, read, err
 	}
 	again, err := p.each(deadline, func(b block) {
 		for i := 0; i < b.fresh; i++ {
 			// A context holds, one after another, the index, the state and the store.
 			w := b.words[i:]
-			if len(w) < 3 || w[2]&3 != 1 || w[1]&3 != 1 || uint32(w[0]) != 0 || w[0]>>32 > 64 || !caches[w[2]-1] {
+			if len(w) < 4 {
+				break
+			}
+			if arrays[w[0]-1] && isSmi(w[1], intCache) && w[2]&3 == 1 && w[3]&3 == 1 {
+				found, err := p.nodeCaches(b.at + uint64(i)*8)
+				mu.Lock()
+				if err != nil {
+					p.doubts = append(p.doubts, err)
+				}
+				mu.Unlock()
+				for _, t := range found {
+					add(t)
+				}
+				continue
+			}
+			if w[2]&3 != 1 || w[1]&3 != 1 || !isSmi(w[0], 64) || !caches[w[2]-1] {
 				continue
 			}
 			t := target{kind: kindV8, pid: p.pid, at: w[2] - 1 + 16, state: w[1] - 1 + 16}
@@ -99,13 +119,69 @@ func (p *process) drbgCode(forkIDAt uint64) bool {
 	return false
 }
 
-// Node keeps 128 ready UUIDs in secureBuffer(2048): a BackingStore whose
-// deleter is Node's own function and is given the buffer itself.
-func (p *process) isUUIDStore(w []uint64) bool {
-	if len(w) < 8 || w[1] != 2048 || w[2] != 2048 || w[3] != 2048 || !p.writable.has(w[0]) {
-		return false
+// Node's lib/internal/crypto/random.js keeps random bytes ready: 6 KiB for
+// randomInt() and 128 UUIDs for randomUUID(). Its variables lie one after
+// another, in the order they are declared, in Node 20 to 24:
+//
+//	randomCache, randomCacheOffset, asyncCacheFillInProgress, asyncCachePendingTasks
+//	kBatchSize, uuidData, uuidNotBuffered, uuidBatch
+const (
+	intCache  = 6 * 1024
+	uuidBatch = 128
+	uuidCache = 16 * uuidBatch
+)
+
+// isSmi is whether a word of V8's is a small integer from 0 to most.
+func isSmi(w, most uint64) bool { return uint32(w) == 0 && w>>32 <= most }
+
+// typedArray is where the bytes of the Uint8Array of this length are that the
+// variable at `variable` holds, or 0 when it holds something else.
+func (p *process) typedArray(variable, length uint64) uint64 {
+	held, err := p.words(variable, 1)
+	if err != nil || held[0]&3 != 1 {
+		return 0
 	}
-	return p.code.has(w[5]) && w[6] == w[0] || p.code.has(w[6]) && w[7] == w[0] // since Node 24
+	w, err := p.words(held[0]-1, 12)
+	if err != nil {
+		return 0
+	}
+	for i := 4; i <= 6; i++ { // byte_length, in Node 20 and 22 a word of flags, length, external_pointer, base_pointer
+		for _, next := range []int{i + 1, i + 2} {
+			if w[i] == length && w[next] == length && w[next+2] == 0 && p.writable.has(w[next+1]) && p.writable.has(w[next+1]+length-1) {
+				return w[next+1]
+			}
+		}
+	}
+	return 0
+}
+
+// nodeCaches finds both caches from the variable that holds the first. That one
+// is there as soon as the module is loaded, so that a UUID cache which is not
+// where it should be is noticed.
+func (p *process) nodeCaches(variable uint64) (found []target, err error) {
+	at := p.typedArray(variable, intCache)
+	if at == 0 {
+		return nil, nil
+	}
+	found = append(found, target{kind: kindInt, pid: p.pid, at: at, state: variable})
+	const far = 128
+	w, err := p.words(variable, far)
+	if err != nil {
+		return found, err
+	}
+	for i := 4; i+3 < far; i++ {
+		if w[i] != uuidBatch<<32 || !isSmi(w[i+3], uuidBatch-1) {
+			continue
+		}
+		holder := variable + uint64(i+1)*8
+		if at := p.typedArray(holder, uuidCache); at != 0 {
+			return append(found, target{kind: kindUUID, pid: p.pid, at: at, state: holder}), nil
+		}
+		if w[i+1] == w[i+2] && isSmi(w[i+3], 0) { // both undefined: no UUID was made yet
+			return found, nil
+		}
+	}
+	return found, errors.New("Node's ready UUIDs are not where the agent knows them")
 }
 
 // V8: FixedDoubleArray(64) with numbers that Math.random() could give.
@@ -217,8 +293,15 @@ func (p *process) repair(t target) error {
 			return errChanged
 		}
 		return write(t.at, make([]byte, 4))
-	case kindUUID:
-		return write(t.at, fresh(2048))
+	case kindUUID, kindInt:
+		length := uint64(uuidCache)
+		if t.kind == kindInt {
+			length = intCache
+		}
+		if p.typedArray(t.state, length) != t.at {
+			return errChanged
+		}
+		return write(t.at, fresh(int(length)))
 	case kindV8:
 		if p.provesV8(t) != t.shift {
 			return errChanged

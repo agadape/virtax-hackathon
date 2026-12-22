@@ -74,9 +74,9 @@ for (const t of cases.filter((t) => !only || t.name.includes(only))) {
       if (ran !== should) problems.push(`machine ${i} ${ran ? "ran" : "did not run"}`);
     });
   } catch (error) { problems.push(`${error.code ?? ""} ${error.stack ?? error}`); }
-  if (problems.length) for (const m of made) {
+  if (problems.length) for (const m of made.slice(0, 2)) {
     const ran = await client.machine.exec(m, ["dmesg"]).catch((e) => ({ output: String(e) }));
-    say("log", Buffer.from(ran.output).toString().split("\n").filter((l) => /forkaudit|panic|goroutine|\.go:|oom|killed/i.test(l)).slice(0, 40).join(" | "));
+    say("log", Buffer.from(ran.output).toString().split("\n").filter((l) => /forkaudit:|panic:|goroutine|\.go:|oom|killed/i.test(l)).slice(0, 40).join(" | "));
   }
   say(problems.length ? `FAIL ${problems.join("; ")}` : "PASS");
   failed += problems.length > 0;
