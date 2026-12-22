@@ -2,7 +2,7 @@
 const SERVICE = "forkaudit";
 
 async function ask(client, machine, method) {
-  const answer = await client.machine.service(machine, SERVICE).unary(`forkaudit.Guard/${method}`, new Uint8Array());
+  const answer = await client.machine.service(machine, SERVICE).unary(`/forkaudit.Guard/${method}`, new Uint8Array());
   return JSON.parse(Buffer.from(answer).toString());
 }
 
