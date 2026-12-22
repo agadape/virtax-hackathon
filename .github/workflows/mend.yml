@@ -55,12 +55,12 @@ jobs:
           docker run --rm -v "$PWD/spikes/mend:/src" -w /src -e CGO_ENABLED=0 golang:1.25 sh -c 'gofmt -l . ; go vet . && go build -buildvcs=false -o mend .'
           docker run -d -p 5000:5000 registry:2 >/dev/null
           docker build -q -t localhost:5000/mend:1 spikes/mend; sleep 2; docker push -q localhost:5000/mend:1
-          docker run -d --name n node:22-alpine node -e 'const c=require("crypto");setInterval(()=>console.log(c.randomUUID(),Math.random()),50)' >/dev/null
-          docker run -d --name p python:3.12-alpine python -uc 'import random,ssl,time
+          docker run -d --name app-node node:22-alpine node -e 'const c=require("crypto");setInterval(()=>console.log(c.randomUUID(),Math.random()),50)' >/dev/null
+          docker run -d --name app-py python:3.12-alpine python -uc 'import random,ssl,time
           while True: print(random.random(),ssl.RAND_bytes(4)); time.sleep(.05)' >/dev/null
           sleep 2
-          for c in n p; do echo "CONTAINER $c $(sudo spikes/mend/mend pid "$(docker inspect -f '{{.State.Pid}}' $c)")"; sleep 1; echo "CONTAINER $c running=$(docker inspect -f '{{.State.Running}}' $c) $(docker logs --tail 1 $c 2>&1)"; done
-          docker rm -f n p >/dev/null
+          for c in app-node app-py; do echo "CONTAINER $c $(sudo spikes/mend/mend pid "$(docker inspect -f '{{.State.Pid}}' $c)")"; sleep 1; echo "CONTAINER $c running=$(docker inspect -f '{{.State.Running}}' $c) $(docker logs --tail 1 $c 2>&1)"; done
+          docker rm -f app-node app-py >/dev/null
 
       - name: Install virtax
         run: |
