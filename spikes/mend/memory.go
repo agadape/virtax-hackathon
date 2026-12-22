@@ -117,6 +117,7 @@ func mend(pid int) {
 	var bytesRead int
 	var drbgs, uuids, twisters, states int
 	var caches []cache
+	var patched []uint64
 	type pair struct{ at, s0, s1 uint64 }
 	write := func(at uint64, b []byte) bool {
 		_, err := p.mem.WriteAt(b, int64(at))
@@ -150,8 +151,10 @@ func mend(pid int) {
 				if uint32(d[14]) == p.inside && (strength == 128 || strength == 192 || strength == 256) && state <= 2 &&
 					d[24] > 1600000000 && d[24] < 1<<33 && d[25] > 0 && d[25] <= 1<<20 &&
 					in(p.exec, d[2]) && in(p.exec, d[3]) && in(p.exec, d[4]) && in(p.exec, d[5]) {
+					logf("  drbg %x strength=%d state=%d generated=%d interval=%d reseeds=%d next=%d parent=%x", at-128, strength, state, uint32(d[23]), d[23]>>32, uint32(d[26]), d[26]>>32, d[6])
 					if write(at-128+112, []byte{0, 0, 0, 0}) {
 						drbgs++
+						patched = append(patched, at-128)
 					}
 				}
 			}
@@ -228,4 +231,18 @@ func mend(pid int) {
 	}
 	logf("mended pid %d (inside %d): openssl=%d node-uuid=%d v8-random=%d/%d python-random=%d read %d MiB in %v",
 		pid, p.inside, drbgs, uuids, states, len(caches), twisters, bytesRead>>20, time.Since(start))
+	go func() { // did the program notice?
+		q, err := open(pid)
+		if err != nil {
+			return
+		}
+		defer q.mem.Close()
+		time.Sleep(time.Second)
+		for _, at := range patched {
+			var b [240]byte
+			q.mem.ReadAt(b[:], int64(at))
+			le := binary.LittleEndian
+			logf("  one second later drbg %x fork_id=%d generated=%d reseeds=%d next=%d state=%d", at, le.Uint32(b[112:]), le.Uint32(b[184:]), le.Uint32(b[208:]), le.Uint32(b[212:]), le.Uint32(b[232:]))
+		}
+	}()
 }

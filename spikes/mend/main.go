@@ -205,6 +205,7 @@ func main() {
 	if len(os.Args) == 3 && os.Args[1] == "pid" {
 		pid, _ := strconv.Atoi(os.Args[2])
 		mend(pid)
+		time.Sleep(1200 * time.Millisecond)
 		return
 	}
 	journal, _ = os.OpenFile("/tmp/mend.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)

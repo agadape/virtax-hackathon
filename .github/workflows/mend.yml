@@ -59,7 +59,7 @@ jobs:
           docker run -d --name app-py python:3.12-alpine python -uc 'import random,ssl,time
           while True: print(random.random(),ssl.RAND_bytes(4)); time.sleep(.05)' >/dev/null
           sleep 2
-          for c in app-node app-py; do echo "CONTAINER $c $(sudo spikes/mend/mend pid "$(docker inspect -f '{{.State.Pid}}' $c)")"; sleep 1; echo "CONTAINER $c running=$(docker inspect -f '{{.State.Running}}' $c) $(docker logs --tail 1 $c 2>&1)"; done
+          for c in app-node app-py; do sudo spikes/mend/mend pid "$(docker inspect -f '{{.State.Pid}}' $c)" | sed "s/^/CONTAINER $c /"; sleep 1; echo "CONTAINER $c running=$(docker inspect -f '{{.State.Running}}' $c) $(docker logs --tail 1 $c 2>&1)"; done
           docker rm -f app-node app-py >/dev/null
 
       - name: Install virtax
