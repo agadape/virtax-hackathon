@@ -7,7 +7,7 @@ import { capture, fork, report, start } from "../cli/guard.js";
 
 const client = await connect();
 const network = await client.network.get(process.env.NET);
-const [nodeApp, keysApp, pyApp] = ["app.js", "keys.js", "app.py"].map((name) => readFileSync(new URL(name, import.meta.url), "utf8"));
+const [nodeApp, keysApp, startApp, pyApp] = ["app.js", "keys.js", "start.js", "app.py"].map((name) => readFileSync(new URL(name, import.meta.url), "utf8"));
 // The machine outlives the program, so that a program that died can be asked why.
 const keep = (run) => ["sh", "-c", `${run} 2>/tmp/errors; echo "ended with $?" >>/tmp/errors; sleep 9999`];
 const from = (image) => (image.includes("/") ? image : `docker.io/library/${image}`);
@@ -22,6 +22,7 @@ const cases = [
   { name: "node26 late", ...node("node:26-alpine", LATE) },
   { name: "node26 busy", ...node("node:26-alpine", { BUSY: "1" }), states: ["protected", "partial"] },
   { name: "node26 keys", ...node("node:26-alpine", { SRC: keysApp }) },
+  { name: "node26 starting", ...node("node:26-alpine", { SRC: startApp }) },
   { name: "node26 debian", ...node("node:26-slim") },
   { name: "node26 1GiB", ...node("node:26-alpine", { BIG: String(1 << 30) }), memory: GiB(3) },
   { name: "node26 unattended", ...node("node:26-alpine"), unattended: true },
@@ -29,10 +30,12 @@ const cases = [
   { name: "node26 stranger strict", ...node("node:26-alpine", {}, STRANGER), config: { strict: true }, states: ["refused"] },
   { name: "node24", ...node("node:24-alpine") },
   { name: "node24 late", ...node("node:24-alpine", LATE) },
+  { name: "node24 starting", ...node("node:24-alpine", { SRC: startApp }) },
   { name: "node22", ...node("node:22-alpine") },
   { name: "node22 late", ...node("node:22-alpine", LATE) },
   { name: "node20", ...node("node:20-alpine") },
   { name: "node20 late", ...node("node:20-alpine", LATE) },
+  { name: "node20 starting", ...node("node:20-alpine", { SRC: startApp }) },
   { name: "node20 keys", ...node("node:20-alpine", { SRC: keysApp }) },
   { name: "python3.15", ...python("python:3.15-slim") },
   { name: "python3.14", ...python("python:3.14-alpine") },

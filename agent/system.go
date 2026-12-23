@@ -369,5 +369,6 @@ func (g *guard) judge(p *process) (knows map[string]bool, sure bool) {
 	for _, file := range p.unread {
 		g.warn("process %d runs code from %s, which cannot be read", p.pid, file)
 	}
+	p.node = knows["Node"]
 	return knows, len(all) > 0 || quiet.MatchString(p.exe)
 }

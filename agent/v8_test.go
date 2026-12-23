@@ -224,8 +224,21 @@ func TestIsolateGenerators(t *testing.T) {
 				t.Fatal("it is written though it is not what was found")
 			}
 		}
+		// One that is being born has no context yet, and many a page is not V8's.
+		put(3<<20+192, after(5, 0, 3)...)
+		isolate(4, 3<<20+192)
+		isolate(5, 0)
+		pages[1<<20+4*v8Page], pages[1<<20+5*v8Page] = false, false
+		put(1<<20+5*v8Page, 3<<20+300<<10, 3<<20+300<<10, 3<<20+300<<10, 3<<20+300<<10)
+		if found, _, sure = p.isolateGenerators(pages); len(found) != 3 || !sure {
+			t.Fatal(where, "with one that is being born", found, sure)
+		}
+		first := map[uint64]bool{1<<20 + 4*v8Page: false, 1<<20 + 5*v8Page: false}
+		if found, _, _ = p.isolateGenerators(first); len(found) != 1 || found[0].at != 3<<20+192 {
+			t.Fatal(where, "the first of a process", found)
+		}
 		put(other, 1<<60, 1<<61, 1<<62) // it may be a generator, and nothing proves it
-		if found, _, sure = p.isolateGenerators(pages); len(found) != 2 || sure {
+		if found, _, sure = p.isolateGenerators(pages); len(found) != 3 || sure {
 			t.Fatal(where, found, sure)
 		}
 	}

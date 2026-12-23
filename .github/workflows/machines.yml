@@ -16,9 +16,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        only: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["node26,!late,!stranger", "node26 late,node26 stranger,node24", "node22,node20", "python"]') }}
+        only: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["node26,!late,!stranger,!keys,!starting,!1GiB,!unattended,!debian", "node26 late,node26 stranger,node26 keys", "node26 starting,node26 1GiB,node26 unattended,node26 debian", "node24,node22", "node20", "python3.15,python3.12,python3.9", "python3.14"]') }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -30,7 +30,7 @@ jobs:
           docker push -q localhost:5000/python-cryptography:1
 
       - name: Fork real machines
-        timeout-minutes: 45
+        timeout-minutes: 20
         run: |
           . spikes/lib.sh
           ln -s ../cli/node_modules test/node_modules

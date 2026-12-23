@@ -244,21 +244,34 @@ func (p *process) provesV8(t target) (f form, making bool) {
 // its pages, and where it was may be anything by now. So only what the numbers
 // prove is taken for a generator. It answers also which pages are of isolates
 // that have ended, and whether all that leaves no doubt.
+//
+// An isolate that is being born has its generator before it has a context. So the
+// pages are also those that only may be V8's, which are not marked, and leave no
+// doubt when they are not.
 func (p *process) isolateGenerators(pages map[uint64]bool) (found []target, ended map[uint64]bool, sure bool) {
-	heaps := map[[3]uint64][]uint64{}
-	for page := range pages {
+	heaps := [2]map[[3]uint64][]uint64{{}, {}} // those of a page with a context, and others
+	for page, marked := range pages {
 		head, _ := p.words(page, 4)
 		about, _ := p.words(head[1], 9)
-		heap := [3]uint64{head[2], head[3], about[8]} // in Node 20, in 22, and since 24
-		heaps[heap] = append(heaps[heap], page)
+		heap, all := [3]uint64{head[2], head[3], about[8]}, heaps[1] // in Node 20, in 22, and since 24
+		if marked {
+			all = heaps[0]
+		}
+		all[heap] = append(all[heap], page)
+	}
+	search, ages := heaps[0], []bool{false, true} // that they are old takes 20 ms or so to prove
+	if len(search) == 0 {
+		search, ages = heaps[1], ages[:1] // the first isolate of a process that is being born
 	}
 	which, distance, give := -1, uint64(0), time.Now().Add(300*time.Millisecond)
-	for _, old := range []bool{false, true} { // that they are old takes 20 ms or so to prove
-		for heap := range heaps {
+	for _, old := range ages {
+		tried := map[uint64]bool{}
+		for heap := range search {
 			for i, at := range heap {
-				if which >= 0 || !p.pointer(at) {
+				if which >= 0 || tried[at] || !p.pointer(at) {
 					continue
 				}
+				tried[at] = true
 				isolate, _ := p.words(at, 64<<10/8)
 				for j, held := range isolate {
 					if !p.pointer(held) || time.Now().After(give) {
@@ -277,22 +290,25 @@ func (p *process) isolateGenerators(pages map[uint64]bool) (found []target, ende
 	}
 	ended, sure = map[uint64]bool{}, true
 	is := map[uint64]bool{0: false} // whether there is a generator, by where
-	for heap, pages := range heaps {
-		place := heap[which] + distance
-		held, _ := p.words(place, 1) // 0 where nothing can be read
-		at := held[0]
-		if _, known := is[at]; !known {
-			w, err := p.words(at, 3)
-			is[at] = err == nil && p.pointer(at) && seeds(w, true)
-			switch {
-			case is[at]:
-				found = append(found, target{kind: kindSeed, pid: p.pid, at: at, of: at, state: place, was: w})
-			case err == nil && p.pointer(at) && maySeed(w): // else the isolate has ended, and this is something else
-				sure = false
+	for i, all := range heaps {
+		marked := i == 0
+		for heap, pages := range all {
+			place := heap[which] + distance
+			held, _ := p.words(place, 1) // 0 where nothing can be read
+			at := held[0]
+			if _, known := is[at]; !known {
+				w, err := p.words(at, 3)
+				is[at] = err == nil && p.pointer(at) && seeds(w, marked)
+				switch {
+				case is[at]:
+					found = append(found, target{kind: kindSeed, pid: p.pid, at: at, of: at, state: place, was: w})
+				case marked && err == nil && p.pointer(at) && maySeed(w): // else the isolate has ended, and this is something else
+					sure = false
+				}
 			}
-		}
-		for _, page := range pages {
-			ended[page] = !is[at]
+			for _, page := range pages {
+				ended[page] = !is[at]
+			}
 		}
 	}
 	return

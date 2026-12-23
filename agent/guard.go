@@ -16,6 +16,11 @@ const (
 	// A machine that was captured without the host tool is let go after this:
 	// long after the snapshot, which virtax takes as soon as the hook answers.
 	unattended = 15 * time.Second
+
+	// How long the application goes on before another look at it: until random
+	// bytes are made, or until a module is loaded.
+	soon = 500 * time.Microsecond
+	then = 50 * time.Millisecond
 )
 
 type config struct {
@@ -104,23 +109,23 @@ func (g *guard) beforeCapture() {
 func (g *guard) hold(deadline time.Time) {
 	for looks := 1; ; looks++ {
 		start := time.Now()
-		again := g.look(deadline)
+		wait := g.look(deadline)
 		g.report.Looks = looks
 		last := deadline.Add(-2 * time.Since(start))
-		if !again || time.Now().After(last) {
+		if wait == 0 || time.Now().Add(wait).After(last) {
 			return
 		}
 		// What was found now serves to know a better moment. There it must all be
 		// found again, for the application went on.
-		for held := g.byProcess(); again && time.Now().Before(last); looks++ {
+		for again, held := true, g.byProcess(); again && time.Now().Before(last); looks++ {
 			if thaw() != nil {
 				return
 			}
-			time.Sleep(500 * time.Microsecond)
+			time.Sleep(wait)
 			if _, err := freeze(deadline); err != nil {
 				break
 			}
-			again = false
+			again, wait = false, soon
 			for pid, targets := range held {
 				if p, err := open(pid); err == nil {
 					again = p.inUse(targets) != "" || p.making != "" || again
@@ -140,9 +145,9 @@ func (g *guard) byProcess() map[int][]target {
 	return all
 }
 
-// look freezes the application and finds its generators. It answers whether it
-// came at a bad moment, and another would do.
-func (g *guard) look(deadline time.Time) (again bool) {
+// look freezes the application and finds its generators. It answers how long to
+// let it go on when it came at a bad moment, and another would do.
+func (g *guard) look(deadline time.Time) (wait time.Duration) {
 	g.report = report{State: "held", Found: map[string]int{}}
 	g.held = nil
 	mark, err := lastKernelMessage()
@@ -155,7 +160,7 @@ func (g *guard) look(deadline time.Time) (again bool) {
 	g.report.FreezeMs, g.report.Processes = ms(start), len(pids)
 	if err != nil {
 		g.refuse("the application cannot be frozen: %v", err)
-		return false
+		return 0
 	}
 	start = time.Now()
 	for _, pid := range pids {
@@ -174,14 +179,15 @@ func (g *guard) look(deadline time.Time) (again bool) {
 		if err != nil {
 			g.refuse("process %d was not read whole: %v", pid, err)
 		}
-		for _, doubt := range p.doubts {
+		for _, doubt := range p.doubts { // it may still be loading what the agent looks for
+			wait = then
 			g.refuse("process %d: %v", pid, doubt)
 		}
 		if p.making != "" { // it was not found, for it is not as it should be
-			again = true
+			wait = max(wait, soon)
 			g.refuse("process %d: %s whenever it was stopped", pid, p.making)
 		} else if use != "" {
-			again = true
+			wait = max(wait, soon)
 			g.warn("process %d: %s whenever it was stopped, and what that gives may be the same in every copy", pid, use)
 		}
 		g.report.ScannedMB += int(read >> 20)
@@ -210,7 +216,7 @@ func (g *guard) look(deadline time.Time) (again bool) {
 	if g.config.Strict && len(g.report.Warnings) > 0 {
 		g.refuse("strict: %d warnings", len(g.report.Warnings))
 	}
-	return again
+	return wait
 }
 
 // count is how many generators of each kind there are, without their old copies.

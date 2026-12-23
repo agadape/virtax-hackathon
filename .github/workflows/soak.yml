@@ -7,7 +7,7 @@ on:
       long: { description: "How long for each program", default: "2m" }
   push:
     branches: [main]
-    paths: ["agent/**", "cli/**", "test/app.js", "test/plain.js", "test/hot.js", "test/keys.js", "test/app.py", "test/soak.sh", ".github/workflows/soak.yml"]
+    paths: ["agent/**", "cli/**", "test/app.js", "test/plain.js", "test/hot.js", "test/keys.js", "test/start.js", "test/app.py", "test/soak.sh", ".github/workflows/soak.yml"]
 permissions:
   contents: read
 concurrency:
@@ -47,6 +47,10 @@ jobs:
           - { image: "node:26-alpine", program: hot.js }
           - { image: "node:20-alpine", program: keys.js }
           - { image: "node:26-alpine", program: keys.js }
+          - { image: "node:20-alpine", program: start.js }
+          - { image: "node:22-alpine", program: start.js }
+          - { image: "node:24-alpine", program: start.js }
+          - { image: "node:26-alpine", program: start.js }
           - { image: "python:3.12-alpine", program: app.py }
           - { image: "python:3.14-alpine", program: app.py }
           - { image: "python:3.15-slim", program: app.py }

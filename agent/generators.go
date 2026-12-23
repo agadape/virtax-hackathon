@@ -53,7 +53,7 @@ func (p *process) scan(deadline time.Time) ([]target, uint64, error) {
 	var found []target
 	caches, arrays := map[uint64]bool{}, map[uint64]bool{}
 	known := map[uint64]bool{}
-	pages := map[uint64]bool{}
+	pages := map[uint64]bool{} // where V8 may have one, and whether a context of JavaScript's is there
 	module := false
 	add := func(t target) {
 		mu.Lock()
@@ -64,6 +64,13 @@ func (p *process) scan(deadline time.Time) ([]target, uint64, error) {
 		mu.Unlock()
 	}
 	read, err := p.each(deadline, func(b block) {
+		for at := (b.at + v8Page - 1) &^ (v8Page - 1); at < b.at+uint64(b.fresh)*8; at += v8Page {
+			if w := b.words[(at-b.at)/8:]; p.pointer(w[1]) || p.pointer(w[2]) || p.pointer(w[3]) {
+				mu.Lock()
+				pages[at] = false
+				mu.Unlock()
+			}
+		}
 		for i := 0; i < b.fresh; i++ {
 			at := b.at + uint64(i)*8
 			switch w := b.words[i:]; {
@@ -95,7 +102,7 @@ func (p *process) scan(deadline time.Time) ([]target, uint64, error) {
 			}
 		}
 	})
-	if err != nil || len(caches)+len(arrays) == 0 && !module {
+	if err != nil || len(caches)+len(arrays) == 0 && !module && !p.node {
 		return found, read, err
 	}
 	// A copy that is out of date is no reason for doubt when another, of the same
@@ -141,7 +148,7 @@ func (p *process) scan(deadline time.Time) ([]target, uint64, error) {
 				p.making = "Math.random was making its next numbers"
 			}
 			if form != 0 {
-				pages[t.left&^(v8Page-1)] = true
+				pages[t.left&^(v8Page-1)], p.javascript = true, true
 			}
 			mu.Unlock()
 		}
@@ -154,7 +161,7 @@ func (p *process) scan(deadline time.Time) ([]target, uint64, error) {
 	if module && len(proven) == 0 {
 		p.doubts = append(p.doubts, errors.New("Node's crypto module is loaded, and not where the agent can find it"))
 	}
-	if p.javascript = len(pages) > 0; p.javascript {
+	if p.javascript || p.node {
 		for _, t := range found {
 			if t.context != 0 {
 				pages[t.context&^(v8Page-1)] = true
@@ -164,7 +171,7 @@ func (p *process) scan(deadline time.Time) ([]target, uint64, error) {
 		for i, t := range found {
 			found[i].ended = t.context != 0 && ended[t.context&^(v8Page-1)]
 		}
-		found, p.unseeded = append(found, seeds...), !sure
+		found, p.unseeded = append(found, seeds...), p.javascript && !sure
 	}
 	return found, read + again, err
 }

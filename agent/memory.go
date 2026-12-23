@@ -44,6 +44,7 @@ type process struct {
 	made       spans    // executable and made while running
 	keys       spans    // code: OpenSSL's function that makes keys
 	doubts     []error
+	node       bool     // it runs a Node that the agent knows
 	javascript bool     // it has V8's Math.random
 	unseeded   bool     // what seeds that in every isolate was not found for sure
 	making     string   // what it was making when it was stopped
