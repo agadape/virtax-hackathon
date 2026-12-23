@@ -7,13 +7,18 @@ image=$1 program=$2 long=$3; shift 3
 case $program in *.js) run='node -e "$SRC"' ;; *.py) run='python -c "$SRC"' ;; esac
 more=(); for v in "$@"; do more+=(-e "$v"); done
 docker rm -f app >/dev/null 2>&1
-docker run -d --name app "${more[@]}" -e SRC="$(cat "test/$program")" "$image" \
+sudo sysctl -qw kernel.core_pattern=/tmp/core.%p
+docker run -d --name app --ulimit core=-1 "${more[@]}" -e SRC="$(cat "test/$program")" "$image" \
   sh -c "$run 2>/tmp/errors; echo \"ended with \$?\" >>/tmp/errors; sleep 9999" >/dev/null
 sleep 8
 sudo agent/soak.test -test.run Soak -test.v -soak "$long"; found=$?
 sleep 1
 errors=$(docker exec app cat /tmp/errors)
 [ -n "$errors" ] && echo "SOAK the program: $errors"
+if docker exec app sh -c 'ls /tmp/core.* && apk add -q gdb musl-dbg' 2>/dev/null; then # where it died
+  docker exec app sh -c 'for c in /tmp/core.*; do gdb -batch -ex "x/6i \$pc-12" -ex "info registers" -ex "bt 30" $(which node python) $c 2>&1; done' |
+    grep -vE '^\[New LWP|^warning|^$' | cut -c1-260 | sed 's/^/CORE /'
+fi
 docker exec app cat /tmp/ticks | awk '
   { kind = $1; sub(/^[^.]*\./, "", kind) }
   kind == "data" { if ($2 != "whole") broken++; next }

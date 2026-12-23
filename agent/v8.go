@@ -114,6 +114,21 @@ func (p *process) names(info, length uint64) map[uint64]uint64 {
 	return names
 }
 
+// pointer is whether a word points to memory of the program's own.
+func (p *process) pointer(w uint64) bool { return w != 0 && w&7 == 0 && p.writable.has(w) }
+
+// bytesOf is where the bytes of a typed array of this length are, or 0, by its
+// words from byte_length on: in Node 20 and 22 there are flags next, then comes
+// its length, which Node 26 leaves out, and external_pointer and base_pointer.
+func (p *process) bytesOf(w []uint64, length uint64) uint64 {
+	for i := 2; i <= 3 && i+1 < len(w) && w[0] == length; i++ {
+		if (w[i-1] == length || isTagged(w[i-1])) && w[i+1] == 0 && p.writable.has(w[i]) && p.writable.has(w[i]+length-1) {
+			return w[i]
+		}
+	}
+	return 0
+}
+
 // typedArray is where the bytes of the Uint8Array of this length are that the
 // variable at `variable` holds, or 0 when it holds something else.
 func (p *process) typedArray(variable, length uint64) uint64 {
@@ -125,11 +140,9 @@ func (p *process) typedArray(variable, length uint64) uint64 {
 	if err != nil || !isTagged(w[0]) {
 		return 0
 	}
-	for i := 4; i <= 7; i++ { // byte_length, in Node 20 and 22 a word of flags, length, external_pointer, base_pointer
-		for _, next := range []int{i + 1, i + 2} {
-			if w[i] == length && w[next] == length && w[next+2] == 0 && p.writable.has(w[next+1]) && p.writable.has(w[next+1]+length-1) {
-				return w[next+1]
-			}
+	for i := 5; i <= 7; i++ {
+		if at := p.bytesOf(w[i:], length); at != 0 {
+			return at
 		}
 	}
 	return 0
@@ -212,47 +225,6 @@ func isDoubles(w []uint64) bool {
 	return true
 }
 
-// step is V8's xorshift128+: base/utils/random-number-generator.h.
-func step(s0, s1 uint64) (uint64, uint64) {
-	a := s0 ^ s0<<23
-	a ^= a >> 17
-	a ^= s1 ^ s1>>26
-	return s1, a
-}
-
-// unstep is the first word before a step.
-func unstep(s0, s1 uint64) uint64 {
-	mixed := s1 ^ s0 ^ s0>>26
-	a := mixed
-	for range 4 {
-		a = mixed ^ a>>17
-	}
-	b := a
-	for range 3 {
-		b = a ^ b<<23
-	}
-	return b
-}
-
-// form is how V8 makes a number of the state.
-type form uint8
-
-const (
-	bits52 form = iota + 1 // until Node 22
-	bits53                 // Node 24
-	sum53                  // Node 26: xorshift128+ as it was meant, with its sum
-)
-
-func number(s0, s1 uint64, f form) uint64 {
-	switch f {
-	case bits52:
-		return math.Float64bits(math.Float64frombits(s0>>12|0x3FF<<52) - 1)
-	case bits53:
-		s1 = 0
-	}
-	return math.Float64bits(float64((s0+s1)>>11) / (1 << 53))
-}
-
 // provesV8 is whether the state and the store are one generator's.
 func (p *process) provesV8(t target) (f form, making bool) {
 	state, err := p.words(t.state-8, 3)
@@ -266,93 +238,31 @@ func (p *process) provesV8(t target) (f form, making bool) {
 	return follows(state[1], state[2], store)
 }
 
-// follows runs a generator back from its state through the whole store. It
-// answers the form that gives every number there, or 0 when none does. V8
-// writes the state last: when it is making the next numbers, the first of the
-// store follow from the state and only the rest lead to it. Before the first
-// use all of it is zero, which is a generator like any other.
-func follows(state0, state1 uint64, store []uint64) (f form, making bool) {
-next:
-	for _, f := range []form{bits52, bits53, sum53} {
-		s0, s1, last := state0, state1, len(store)-1
-		for ; last >= 0 && number(s0, s1, f) == store[last]; last-- {
-			s0, s1 = unstep(s0, s1), s0
-		}
-		s0, s1 = state0, state1
-		for i := 0; i <= last; i++ {
-			if s0, s1 = step(s0, s1); number(s0, s1, f) != store[i] {
-				continue next
-			}
-		}
-		return f, last >= 0
-	}
-	return 0, false
-}
-
-// numbers is a store of fresh numbers and the state they end in.
-func numbers(f form) (store, state []byte) {
-	seed := fresh(16)
-	s0, s1 := binary.LittleEndian.Uint64(seed), binary.LittleEndian.Uint64(seed[8:])
-	for range 64 {
-		s0, s1 = step(s0, s1)
-		store = binary.LittleEndian.AppendUint64(store, number(s0, s1, f))
-	}
-	return store, binary.LittleEndian.AppendUint64(binary.LittleEndian.AppendUint64(nil, s0), s1)
-}
-
-// V8 seeds Math.random, in each context when it is first used there, from one
-// base::RandomNumberGenerator that is made with the isolate: a seed, and the
-// state that follows from it. A copy has that too.
-func seedState(seed uint64) (s0, s1 uint64) {
-	mix := func(h uint64) uint64 { // MurmurHash3
-		h = (h ^ h>>33) * 0xFF51AFD7ED558CCD
-		h = (h ^ h>>33) * 0xC4CEB9FE1A85EC53
-		return h ^ h>>33
-	}
-	s0 = mix(seed)
-	return s0, mix(^s0)
-}
-
-// seeded is whether three words are such a generator, at most so many steps on.
-func seeded(w []uint64, steps int) bool {
-	if w[1]>>48 == 0 || w[2]>>48 == 0 { // a pointer, or a small number
-		return false
-	}
-	s0, s1 := seedState(w[0])
-	for range steps {
-		if s0 == w[1] && s1 == w[2] {
-			return true
-		}
-		s0, s1 = step(s0, s1)
-	}
-	return false
-}
-
-// isolateGenerators finds that generator in every isolate that has one of the
-// pages: a page names its heap, which is a part of the isolate, which points to
-// the generator. The numbers prove one of them. Every other one is as far from
-// its heap, and none is there when the isolate has ended.
-func (p *process) isolateGenerators(pages map[uint64]bool) (found []target) {
+// isolateGenerators finds what seeds Math.random in every isolate that has one of
+// the pages: a page names its heap, a part of the isolate, and as far from every
+// heap is its isolate's pointer to the generator. An isolate that has ended leaves
+// its pages, and where it was may be anything by now. So only what the numbers
+// prove is taken for a generator. It answers also whether that leaves no doubt.
+func (p *process) isolateGenerators(pages map[uint64]bool) (found []target, sure bool) {
 	heaps := map[[3]uint64]bool{}
 	for page := range pages {
 		head, _ := p.words(page, 4)
 		about, _ := p.words(head[1], 9)
 		heaps[[3]uint64{head[2], head[3], about[8]}] = true // in Node 20, in 22, and since 24
 	}
-	which, distance := -1, uint64(0)
-	for _, steps := range []int{1 << 14, 1 << 24} { // the latter takes 40 ms or so
-		give := time.Now().Add(200 * time.Millisecond)
+	which, distance, give := -1, uint64(0), time.Now().Add(300*time.Millisecond)
+	for _, old := range []bool{false, true} { // that they are old takes 20 ms or so to prove
 		for heap := range heaps {
 			for i, at := range heap {
-				if which >= 0 || at&7 != 0 || !p.writable.has(at) {
+				if which >= 0 || !p.pointer(at) {
 					continue
 				}
 				isolate, _ := p.words(at, 64<<10/8)
 				for j, held := range isolate {
-					if held == 0 || held&7 != 0 || !p.writable.has(held) || time.Now().After(give) {
+					if !p.pointer(held) || time.Now().After(give) {
 						continue
 					}
-					if w, err := p.words(held, 3); err == nil && seeded(w, steps) {
+					if w, err := p.words(held, 3); err == nil && seeds(w, old) {
 						which, distance = i, uint64(j)*8
 						break
 					}
@@ -361,17 +271,25 @@ func (p *process) isolateGenerators(pages map[uint64]bool) (found []target) {
 		}
 	}
 	if which < 0 {
-		return nil
+		return nil, false
 	}
-	known := map[uint64]bool{}
+	sure = true
+	known := map[uint64]bool{0: true}
 	for heap := range heaps {
 		place := heap[which] + distance
 		held, err := p.words(place, 1)
-		if err != nil || held[0] == 0 || held[0]&7 != 0 || !p.writable.has(held[0]) || known[held[0]] {
+		if err != nil || known[held[0]] || !p.pointer(held[0]) {
 			continue
 		}
 		known[held[0]] = true
-		found = append(found, target{kind: kindSeed, pid: p.pid, at: held[0], of: held[0], state: place})
+		w, err := p.words(held[0], 3)
+		switch {
+		case err != nil || !maySeed(w): // the isolate has ended, and this is something else
+		case seeds(w, true):
+			found = append(found, target{kind: kindSeed, pid: p.pid, at: held[0], of: held[0], state: place, was: w})
+		default:
+			sure = false
+		}
 	}
-	return found
+	return
 }

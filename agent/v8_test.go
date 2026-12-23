@@ -100,10 +100,14 @@ func TestVariables(t *testing.T) {
 func TestNodeCaches(t *testing.T) {
 	names := []string{"primordials", "randomCache", "randomCacheOffset", "asyncRandomCache", "asyncCacheFillInProgress", "asyncCachePendingTasks", "kBatchSize", "uuidData", "uuidNotBuffered", "uuidBatch"}
 	const ints, second, uuids, yes, no = 1<<20 + 4096, 1<<20 + 16384, 1<<20 + 32768, 1<<20 + 65536, 1<<20 + 65600
-	for _, how := range []string{"at rest", "busy", "filling"} {
+	for i, how := range []string{"at rest", "busy", "filling"} {
 		p, put := memory(t)
 		array := func(at, bytes, length uint64) uint64 {
-			put(at, aMap, aMap, aMap, aMap, 0, length, length, bytes, 0)
+			put(at, [][]uint64{
+				{aMap, aMap, aMap, aMap, 0, length, 0, length, bytes, 0},              // Node 20
+				{aMap, aMap, aMap, 0, aMap, 0, 0, length, length, bytes, 0},           // Node 24
+				{aMap, aMap, aMap, 0, aMap, 0, 0, length, aMap, bytes, 0, aMap, aMap}, // Node 26
+			}[i]...)
 			return at + 1
 		}
 		old := func(at uint64, n int) []byte { b := fresh(n); p.mem.WriteAt(b, int64(at)); return b }
@@ -152,75 +156,50 @@ func TestRandom(t *testing.T) {
 	}
 }
 
-func TestUnstepUndoesStep(t *testing.T) {
-	s0, s1 := uint64(0x9E3779B97F4A7C15), uint64(0xD1B54A32D192ED03)
-	for range 10000 {
-		n0, n1 := step(s0, s1)
-		if unstep(n0, n1) != s0 || n0 != s1 {
-			t.Fatalf("%x %x", s0, s1)
-		}
-		s0, s1 = n0, n1
-	}
-}
-
-func TestNumberIsBelowOne(t *testing.T) {
-	for _, f := range []form{bits52, bits53, sum53} {
-		if n := math.Float64frombits(number(math.MaxUint64, 0, f)); !(n < 1) {
-			t.Fatal(f, n)
-		}
-		if number(0, 0, f) != 0 {
-			t.Fatal(f)
-		}
-	}
-}
-
-// V8's MathRandom::RefillCache, stopped after it wrote so many numbers.
-func refill(s0, s1 uint64, store []uint64, f form, stop int) (uint64, uint64) {
-	n0, n1 := s0, s1
-	for i := range min(stop, len(store)) {
-		n0, n1 = step(n0, n1)
-		store[i] = number(n0, n1, f)
-	}
-	if stop < len(store)+1 {
-		return s0, s1 // the state is written last
-	}
-	return n0, n1
-}
-
-func TestFollows(t *testing.T) {
-	for _, f := range []form{bits52, bits53, sum53} {
-		store := make([]uint64, 64)
-		if _, making := follows(0, 0, store); making {
-			t.Fatal("an unused generator is not making numbers")
-		}
-		s0, s1 := refill(3<<50+7, 5<<60+1, store, f, 65)
-		if got, making := follows(s0, s1, store); got != f || making {
-			t.Fatal(f, got, making)
-		}
-		for stop := 1; stop <= 64; stop++ {
-			half := append([]uint64(nil), store...)
-			h0, h1 := refill(s0, s1, half, f, stop)
-			if got, making := follows(h0, h1, half); got != f || !making {
-				t.Fatal(f, stop, got, making)
+func TestIsolateGenerators(t *testing.T) {
+	for where := range 3 { // a page names its heap in one way in Node 20, in 22, and since 24
+		p, put := memory(t)
+		pages := map[uint64]bool{}
+		isolate := func(i uint64, holds uint64) {
+			page, heap, about := 1<<20+i*v8Page, 2<<20+i<<16, 3<<20+4096+i*128
+			switch where {
+			case 0:
+				put(page+16, heap)
+			case 1:
+				put(page+24, heap)
+			case 2:
+				put(page+8, about)
+				put(about+64, heap)
 			}
-			half[stop/2]++
-			if got, _ := follows(h0, h1, half); got != 0 {
-				t.Fatal("a store that is not the generator's was taken for it")
+			put(heap+0x9000, holds)
+			pages[page] = true
+		}
+		const young, old, other = 3 << 20, 3<<20 + 64, 3<<20 + 128
+		put(young, after(3, 0, 100)...)
+		put(old, after(4, 1000, 100)...)
+		put(other, 3<<20, aMap, 5)
+		isolate(0, young)
+		isolate(1, old)
+		isolate(2, 0)     // it has ended
+		isolate(3, other) // it has ended, and its memory has a new use
+		found, sure := p.isolateGenerators(pages)
+		if len(found) != 2 || !sure || found[0].at+found[1].at != young+old {
+			t.Fatal(where, found, sure)
+		}
+		for _, target := range found {
+			if err := p.repair(target); err != nil {
+				t.Fatal(err)
+			}
+			if w, _ := p.words(target.at, 3); w[0] == target.was[0] || !seeds(w, false) {
+				t.Fatal("it is not a fresh generator", w)
+			}
+			if p.repair(target) == nil {
+				t.Fatal("it is written though it is not what was found")
 			}
 		}
-	}
-}
-
-func TestSeeded(t *testing.T) {
-	seed := uint64(0x0123456789ABCDEF)
-	s0, s1 := seedState(seed)
-	for range 1000 {
-		s0, s1 = step(s0, s1)
-	}
-	if !seeded([]uint64{seed, s0, s1}, 2000) {
-		t.Fatal("not found after 1000 steps")
-	}
-	if seeded([]uint64{seed, s0, s1}, 1000) || seeded([]uint64{seed + 1, s0, s1}, 2000) {
-		t.Fatal("found what is not there")
+		put(other, 1<<60, 1<<61, 1<<62) // it may be a generator, and nothing proves it
+		if found, sure = p.isolateGenerators(pages); len(found) != 2 || sure {
+			t.Fatal(where, found, sure)
+		}
 	}
 }

@@ -46,7 +46,8 @@ const tick = () => {
     getRandomValues: Buffer.from(c.webcrypto.getRandomValues(new Uint8Array(8))).toString("hex"), "Math.random": Math.random(),
   };
   if (now % 5 === 0) {
-    out.ecKey = c.generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ format: "jwk" }).d;
+    // Not as a JWK: there Node 20 sometimes aborts, copied or not, when a garbage collection wants the lock it holds.
+    out.ecKey = hash(c.generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ format: "der", type: "pkcs8" }));
     out.oldContext = vm.runInContext("Math.random()", oldContext);
     out.newContext = vm.runInNewContext("Math.random()");
   }

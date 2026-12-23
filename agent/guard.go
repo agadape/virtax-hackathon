@@ -163,11 +163,11 @@ func (g *guard) look(deadline time.Time) (again bool) {
 		if knows["Node"] && has[kindInt] == 0 {
 			g.note("process %d has not loaded Node's crypto module", pid)
 		}
-		if has[kindV8] > 0 && !knows["Node"] {
+		if p.javascript && !knows["Node"] {
 			g.warn("process %d runs JavaScript, but in no Node the agent knows", pid)
 		}
-		if p.seedless {
-			g.warn("process %d: Math.random would repeat in a JavaScript context first used after the fork", pid)
+		if p.unseeded {
+			g.warn("process %d: Math.random may repeat in a JavaScript context first used after the fork", pid)
 		}
 		if len(targets) == 0 && !sure {
 			g.warn("process %d (%s) has nothing the agent knows", pid, filepath.Base(p.exe))

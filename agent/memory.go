@@ -25,18 +25,19 @@ func (s spans) has(a uint64) bool {
 }
 
 type process struct {
-	pid      int
-	inside   uint32 // the pid the program itself sees
-	mem      *os.File
-	exe      string
-	files    []string
-	writable spans // private and writable: where generators live
-	code     spans // executable and from a file, never made while running
-	doubts   []error
-	busy     bool     // one of its threads was stopped while it computed
-	seedless bool     // no isolate's generator was found
-	making   bool     // it was stopped while V8 made numbers
-	unread   []string // files it runs code from that cannot be read
+	pid        int
+	inside     uint32 // the pid the program itself sees
+	mem        *os.File
+	exe        string
+	files      []string
+	writable   spans // private and writable: where generators live
+	code       spans // executable and from a file, never made while running
+	doubts     []error
+	busy       bool     // one of its threads was stopped while it computed
+	javascript bool     // it has V8's Math.random
+	unseeded   bool     // what seeds that in every isolate was not found for sure
+	making     bool     // it was stopped while V8 made numbers
+	unread     []string // files it runs code from that cannot be read
 }
 
 // errEnded is of a process that only waits for its parent to ask how it ended.

@@ -6,6 +6,7 @@ on:
     inputs:
       long: { description: "How long for each program", default: "2m" }
   push:
+    branches: [main]
     paths: ["agent/**", "cli/**", "test/app.js", "test/plain.js", "test/app.py", "test/soak.sh", ".github/workflows/soak.yml"]
 permissions:
   contents: read

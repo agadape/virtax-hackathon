@@ -69,3 +69,6 @@ runs:
         echo "::add-mask::$(cat ~/virtax/.virtax-state/api-key)"
         . spikes/lib.sh
         echo "NET=$(vx network create --name n --json | jq -r .id)" >> "$GITHUB_ENV"
+        # Machines may start from an image at a private address only when the
+        # cluster can sign in there; this registry asks for no name or password.
+        echo unused | vx registry-credential create "$IP:5000" --username unused --password-stdin >/dev/null

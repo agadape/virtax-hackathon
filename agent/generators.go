@@ -29,6 +29,7 @@ type target struct {
 	form   form     // v8-math: how a number is made of the state
 	spent  uint64   // node: what says that all of the cache is used
 	arrays []uint64 // node: the variables that hold bytes to write too
+	was    []uint64 // v8-seed: its numbers, which proved it
 }
 
 var errChanged = errors.New("it is not what was found there")
@@ -62,9 +63,9 @@ func (p *process) scan(deadline time.Time) ([]target, uint64, error) {
 			case w[0] == 0:
 			case p.isDRBG(w) && p.drbgCode(at):
 				add(target{kind: kindOpenSSL, pid: p.pid, at: at, of: at})
-			case w[0] == intCache && len(w) > 2 && (w[1] == intCache || w[2] == intCache):
+			case p.bytesOf(w, intCache) != 0:
 				mu.Lock()
-				for _, back := range []uint64{40, 48, 56} { // the object the length is in; one of them is its start
+				for _, back := range []uint64{40, 48, 56} { // the object this is in; one of them is its start
 					arrays[at-back] = true
 				}
 				mu.Unlock()
@@ -119,7 +120,7 @@ func (p *process) scan(deadline time.Time) ([]target, uint64, error) {
 			}
 			t := target{kind: kindV8, pid: p.pid, at: w[2] - 1 + 16, of: w[2], state: w[1] - 1 + 16}
 			form, making := p.provesV8(t)
-			if t.form = form; form != 0 && !making {
+			if t.form = form; form > unused && !making {
 				add(t)
 			}
 			mu.Lock()
@@ -138,9 +139,9 @@ func (p *process) scan(deadline time.Time) ([]target, uint64, error) {
 	if module && len(proven) == 0 {
 		p.doubts = append(p.doubts, errors.New("Node's crypto module is loaded, and not where the agent can find it"))
 	}
-	if len(pages) > 0 {
-		seeds := p.isolateGenerators(pages)
-		found, p.seedless = append(found, seeds...), len(seeds) == 0
+	if p.javascript = len(pages) > 0; p.javascript {
+		seeds, sure := p.isolateGenerators(pages)
+		found, p.unseeded = append(found, seeds...), !sure
 	}
 	return found, read + again, err
 }
@@ -239,6 +240,9 @@ func (p *process) repair(t target) error {
 		return write(t.state, state)
 	case kindSeed:
 		if held, err := p.words(t.state, 1); err != nil || held[0] != t.at {
+			return errChanged
+		}
+		if w, err := p.words(t.at, 3); err != nil || !slices.Equal(w, t.was) {
 			return errChanged
 		}
 		seed := fresh(8)
