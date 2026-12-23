@@ -7,9 +7,13 @@ image=$1 program=$2 long=$3; shift 3
 case $program in *.js) run='node -e "$SRC"' ;; *.py) run='python -c "$SRC"' ;; esac
 more=(); for v in "$@"; do more+=(-e "$v"); done
 docker rm -f app >/dev/null 2>&1
+for try in 1 2 3 4; do # the registry sometimes hangs up
+  docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" && break
+  sleep $((try * 5))
+done
 sudo sysctl -qw kernel.core_pattern=/tmp/core.%p
 docker run -d --name app --ulimit core=-1 "${more[@]}" -e SRC="$(cat "test/$program")" "$image" \
-  sh -c "$run 2>/tmp/errors; echo \"ended with \$?\" >>/tmp/errors; sleep 9999" >/dev/null
+  sh -c "$run 2>/tmp/errors; echo \"ended with \$?\" >>/tmp/errors; sleep 9999" >/dev/null || { echo "SOAK FAIL $image did not start"; exit 1; }
 sleep 8
 sudo agent/soak.test -test.run Soak -test.v -soak "$long"; found=$?
 sleep 1
