@@ -2,7 +2,8 @@
 // next to data that looks like the memory the agent repairs. With LATE it uses
 // none before /tmp/go is there, which is after the snapshot. With BUSY a worker
 // never waits. With CHURN workers come and go, and the memory they leave is used
-// for data.
+// for data. BIG is how many bytes of a buffer the main thread has, and HEAP how many
+// MB of objects.
 const c = require("crypto"), fs = require("fs"), w = require("worker_threads"), cp = require("child_process"), vm = require("vm");
 const me = process.env.CHILD ? "child" : w.isMainThread ? "main" : "worker" + w.workerData;
 const src = process.env.SRC, late = Boolean(process.env.LATE);
@@ -21,6 +22,7 @@ const hash = (...all) => { const h = c.createHash("sha256"); for (const x of all
 const sum = () => hash(...[...doubles, ...zeros].map((x) => Float64Array.from(x)), ...typed, ...buffers);
 const was = sum(), later = []; // the last with what their hash was
 const big = process.env.BIG && me === "main" ? Buffer.alloc(Number(process.env.BIG), 7) : null;
+const heap = Array.from({ length: me === "main" ? Number(process.env.HEAP ?? 0) * 10000 : 0 }, (_, n) => ({ n, half: n / 2 + 0.1, name: "name" + n }));
 
 // Each line is a generator, a value and the tick it was made in. A tick says that
 // it begins: a value the snapshot caught between being made and being written is
@@ -39,7 +41,7 @@ if (process.env.CHURN && me === "main") for (let n = 0; n < 3; n++) churn();
 const tick = () => {
   if (!(go ||= fs.existsSync("/tmp/go"))) return;
   const now = i++;
-  write(now, { begins: "-" });
+  write(now, { begins: process.env.BIG ? Date.now() : "-" }); // the time tells a test how long the program was held
   c.randomBytes(8, (_, b) => write(now, { randomBytesAsync: b.toString("hex") }));
   const out = {
     randomBytes: c.randomBytes(8).toString("hex"), randomUUID: c.randomUUID(), randomInt: c.randomInt(2 ** 47),
@@ -51,7 +53,7 @@ const tick = () => {
     out.oldContext = vm.runInContext("Math.random()", oldContext);
     out.newContext = vm.runInNewContext("Math.random()");
   }
-  if (now % 20 === 0) out.data = sum() === was && later.every(([b, h]) => hash(b) === h) && (!big || big[now * 4096] === 7) ? "whole" : "BROKEN";
+  if (now % 20 === 0) out.data = sum() === was && later.every(([b, h]) => hash(b) === h) && (!big || big[now * 4096] === 7) && (!heap.length || heap[now * 99].name === "name" + now * 99) ? "whole" : "BROKEN";
   write(now, out);
 };
 if (process.env.BUSY && me === "worker1") {

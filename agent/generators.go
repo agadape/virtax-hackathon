@@ -7,7 +7,6 @@ import (
 	"errors"
 	"slices"
 	"sync"
-	"time"
 )
 
 const (
@@ -47,8 +46,10 @@ func fresh(n int) []byte { b := make([]byte, n); rand.Read(b); return b }
 // once the module is loaded.
 var moduleName = [2]uint64{binary.LittleEndian.Uint64([]byte("randomCa")), uint64('c') | uint64('h')<<8 | uint64('e')<<16}
 
-// scan finds every generator the agent knows, each by facts that hold only for it.
-func (p *process) scan(deadline time.Time) ([]target, uint64, error) {
+// scan finds every generator the agent knows, each by facts that hold only for
+// it. Each has a word in its first three that hardly any other memory has, and
+// only where that is are its other facts looked at.
+func (p *process) scan() ([]target, uint64, error) {
 	var mu sync.Mutex
 	var found []target
 	caches, arrays := map[uint64]bool{}, map[uint64]bool{}
@@ -63,7 +64,7 @@ func (p *process) scan(deadline time.Time) ([]target, uint64, error) {
 		}
 		mu.Unlock()
 	}
-	read, err := p.each(deadline, func(b block) {
+	read, err := p.each(p.writable, func(b block) {
 		for at := (b.at + v8Page - 1) &^ (v8Page - 1); at < b.at+uint64(b.fresh)*8; at += v8Page {
 			if w := b.words[(at-b.at)/8:]; p.pointer(w[1]) || p.pointer(w[2]) || p.pointer(w[3]) {
 				mu.Lock()
@@ -71,33 +72,44 @@ func (p *process) scan(deadline time.Time) ([]target, uint64, error) {
 				mu.Unlock()
 			}
 		}
-		for i := 0; i < b.fresh; i++ {
+		var types typeCache
+		for i, v := range b.words[:min(b.fresh+2, len(b.words))] {
+			if v == 0 || v >= 1<<32 && v != smi(64) && v != moduleName[0] {
+				continue
+			}
+			if i >= 2 { // what this may be the third word of
+				at := b.at + uint64(i-2)*8
+				switch w := b.words[i-2:]; {
+				case v == 1<<16 && p.isDRBG(w) && p.drbgCode(at) != span{}:
+					if w[10] != 0 {
+						add(target{kind: kindOpenSSL, pid: p.pid, at: at, of: at, code: p.drbgCode(at), keys: p.keys})
+						break
+					}
+					mu.Lock()
+					p.making = "OpenSSL was making a generator"
+					mu.Unlock()
+				case v == moduleName[0] && len(w) > 3 && w[3]&0xFFFFFF == moduleName[1] && w[1]>>32 == 11:
+					mu.Lock()
+					module = true
+					mu.Unlock()
+				}
+			}
+			if i >= b.fresh {
+				continue
+			}
 			at := b.at + uint64(i)*8
 			switch w := b.words[i:]; {
-			case w[0] == 0:
-			case p.isDRBG(w) && p.drbgCode(at) != span{}:
-				if w[10] != 0 {
-					add(target{kind: kindOpenSSL, pid: p.pid, at: at, of: at, code: p.drbgCode(at), keys: p.keys})
-					break
-				}
-				mu.Lock()
-				p.making = "OpenSSL was making a generator"
-				mu.Unlock()
-			case p.bytesOf(w, intCache) != 0:
+			case v == intCache && p.bytesOf(w, intCache) != 0:
 				mu.Lock()
 				for _, back := range []uint64{40, 48, 56} { // the object this is in; one of them is its start
 					arrays[at-back] = true
 				}
 				mu.Unlock()
-			case isDoubles(w):
+			case v == smi(64) && isDoubles(w):
 				mu.Lock()
 				caches[at-8] = true
 				mu.Unlock()
-			case len(w) > 3 && w[2] == moduleName[0] && w[3]&0xFFFFFF == moduleName[1] && w[1]>>32 == 11:
-				mu.Lock()
-				module = true
-				mu.Unlock()
-			case p.isPythonRandom(w):
+			case v < 1<<32 && p.isPythonRandom(w, &types):
 				add(target{kind: kindPython, pid: p.pid, at: at + 16, of: at})
 			}
 		}
@@ -108,14 +120,14 @@ func (p *process) scan(deadline time.Time) ([]target, uint64, error) {
 	// A copy that is out of date is no reason for doubt when another, of the same
 	// module, is as it should be.
 	doubts, proven := map[uint64]error{}, map[uint64]bool{}
-	again, err := p.each(deadline, func(b block) {
-		for i := 0; i < b.fresh; i++ {
-			w := b.words[i:]
-			if len(w) < 3 {
-				break
+	again, err := p.each(pagesOf(pages), func(b block) {
+		for i, v := range b.words[:min(b.fresh+1, len(b.words))] {
+			if !isSmi(v, intCache) {
+				continue
 			}
-			if arrays[w[0]-1] && isSmi(w[1], intCache) {
-				ready, err := p.nodeCaches(b.at + uint64(i)*8)
+			// The variable that holds the first cache comes before how much of it is used.
+			if i > 0 && isTagged(b.words[i-1]) && arrays[b.words[i-1]-1] {
+				ready, err := p.nodeCaches(b.at + uint64(i-1)*8)
 				if len(ready) == 0 {
 					continue
 				}
@@ -135,7 +147,8 @@ func (p *process) scan(deadline time.Time) ([]target, uint64, error) {
 			}
 			// A context of JavaScript's globals holds, one after another, how many
 			// numbers are left, the state and the store.
-			if !isSmi(w[0], 64) || !isTagged(w[1]) || !isTagged(w[2]) || !caches[w[2]-1] {
+			w := b.words[i:]
+			if v > smi(64) || i >= b.fresh || len(w) < 3 || !isTagged(w[1]) || !isTagged(w[2]) || !caches[w[2]-1] {
 				continue
 			}
 			t := target{kind: kindV8, pid: p.pid, at: w[2] - 1 + 16, of: w[2], state: w[1] - 1 + 16, left: b.at + uint64(i)*8}
@@ -204,18 +217,42 @@ func (p *process) drbgCode(forkIDAt uint64) span {
 	return span{}
 }
 
+// typeCache is what is known of some types of Python's: many a small number
+// begins what may be an object, and the same few types come again and again.
+type typeCache [64]struct {
+	at uint64
+	is bool // a random.Random, or the class in C under it
+}
+
+func (c *typeCache) isRandom(p *process, at uint64) bool {
+	known := &c[at>>4%64]
+	if known.at != at {
+		known.at, known.is = at, false
+		if p.writable.has(at) {
+			pointer, _ := p.words(at+24, 1)
+			name, _ := p.read(pointer[0], 24)
+			name, _, _ = bytes.Cut(name, []byte{0})
+			n := string(name)
+			known.is = n == "Random" || n == "random.Random" || n == "_random.Random"
+		}
+	}
+	return known.is
+}
+
 // CPython: random.Random is an object head, an index and 624 words.
-func (p *process) isPythonRandom(w []uint64) bool {
-	if len(w) < 315 || w[0] >= 1<<32 || uint32(w[2]) < 1 || uint32(w[2]) > 624 || !p.writable.has(w[1]) {
+func (p *process) isPythonRandom(w []uint64, types *typeCache) bool {
+	if len(w) < 315 || w[0] >= 1<<32 || uint32(w[2]) < 1 || uint32(w[2]) > 624 || w[1] == 0 || w[1]&7 != 0 {
 		return false
 	}
-	pointer, err := p.words(w[1]+24, 1)
-	if err != nil {
-		return false
+	// Of eight random words hardly one begins with 16 zeros, as all pointers and small
+	// numbers do. Without this most of the time would go into asking for types.
+	large := 0
+	for _, v := range w[3:11] {
+		if v>>48 != 0 {
+			large++
+		}
 	}
-	name, _ := p.read(pointer[0], 24)
-	name, _, _ = bytes.Cut(name, []byte{0})
-	if n := string(name); n != "Random" && n != "random.Random" && n != "_random.Random" {
+	if large < 5 || !types.isRandom(p, w[1]) {
 		return false
 	}
 	seen := map[uint64]bool{}
@@ -283,7 +320,7 @@ func (p *process) repair(t target) error {
 		return write(t.at, binary.LittleEndian.AppendUint64(binary.LittleEndian.AppendUint64(seed, s0), s1))
 	case kindPython:
 		w, err := p.words(t.at-16, 315)
-		if err != nil || !p.isPythonRandom(w) {
+		if err != nil || !p.isPythonRandom(w, new(typeCache)) {
 			return errChanged
 		}
 		return write(t.at, append([]byte{0x70, 2, 0, 0}, fresh(624*4)...)) // index 624: make new numbers first

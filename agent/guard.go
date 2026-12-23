@@ -11,7 +11,8 @@ import (
 )
 
 const (
-	hookBudget   = 4 * time.Second // init waits 5 s for a hook, then goes on without its answer
+	hookBudget   = 4 * time.Second // init waits 5 s for a hook, then the snapshot is taken without its answer
+	freezeBudget = 500 * time.Millisecond
 	reseedBudget = 3 * time.Second
 	// A machine that was captured without the host tool is let go after this:
 	// long after the snapshot, which virtax takes as soon as the hook answers.
@@ -105,13 +106,14 @@ func (g *guard) beforeCapture() {
 
 // hold stops the application where all of its generators can be found and none
 // is in use. When it came at a bad moment it lets it go on to another, as long as
-// there is time for that.
+// it can be stopped again before the deadline. To look through its memory may take
+// longer: then the snapshot is taken meanwhile, and the machine and each copy go on
+// looking by themselves, where nothing of the application runs before that is done.
 func (g *guard) hold(deadline time.Time) {
+	last := deadline.Add(-freezeBudget)
 	for looks := 1; ; looks++ {
-		start := time.Now()
 		wait := g.look(deadline)
 		g.report.Looks = looks
-		last := deadline.Add(-2 * time.Since(start))
 		if wait == 0 || time.Now().Add(wait).After(last) {
 			return
 		}
@@ -173,7 +175,7 @@ func (g *guard) look(deadline time.Time) (wait time.Duration) {
 			continue
 		}
 		knows, sure := g.judge(p)
-		targets, read, err := p.scan(deadline)
+		targets, read, err := p.scan()
 		use := p.inUse(targets)
 		p.mem.Close()
 		if err != nil {
@@ -213,6 +215,9 @@ func (g *guard) look(deadline time.Time) (wait time.Duration) {
 		}
 	}
 	g.report.ScanMs = ms(start)
+	if time.Now().After(deadline) {
+		g.note("its memory took longer to look through than virtax waits")
+	}
 	if g.config.Strict && len(g.report.Warnings) > 0 {
 		g.refuse("strict: %d warnings", len(g.report.Warnings))
 	}

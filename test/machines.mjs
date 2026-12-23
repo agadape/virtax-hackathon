@@ -24,7 +24,8 @@ const cases = [
   { name: "node26 keys", ...node("node:26-alpine", { SRC: keysApp }) },
   { name: "node26 starting", ...node("node:26-alpine", { SRC: startApp }) },
   { name: "node26 debian", ...node("node:26-slim") },
-  { name: "node26 1GiB", ...node("node:26-alpine", { BIG: String(1 << 30) }), memory: GiB(3) },
+  { name: "node26 big buffer", ...node("node:26-alpine", { BIG: String(4 * 2 ** 30) }), memory: GiB(6) },
+  { name: "node26 big heap", ...node("node:26-alpine", { HEAP: "1000", NODE_OPTIONS: "--max-old-space-size=2500" }), memory: GiB(3) },
   { name: "node26 unattended", ...node("node:26-alpine"), unattended: true },
   { name: "node26 stranger", ...node("node:26-alpine", {}, STRANGER), states: ["partial"] },
   { name: "node26 stranger strict", ...node("node:26-alpine", {}, STRANGER), config: { strict: true }, states: ["refused"] },
@@ -59,8 +60,10 @@ async function test(t, say, made) {
   });
   made.push(source);
   await sleep(8000);
+  // With much memory it takes a while to fill it, and only then the main thread begins.
+  for (let i = 0; t.memory && i < 60 && !(await lines(source)).some((l) => l.startsWith("main.")); i++) await sleep(1000);
 
-  let before = [], point;
+  let before = [], point, early = false;
   const count = async () => { before = await lines(source); };
   if (t.agent === false || t.unattended) {
     point = await client.machine.capture(source, {}, { wait: true });
@@ -68,6 +71,7 @@ async function test(t, say, made) {
   } else {
     const taken = await capture(client, source, {}, count);
     point = taken.point;
+    early = taken.source.because === "nobody asked in time";
     say("source", JSON.stringify({ heldMs: taken.heldMs, ...taken.source }));
   }
   const forks = [];
@@ -86,9 +90,17 @@ async function test(t, say, made) {
   }
   const runs = [];
   for (const m of machines) runs.push(await lines(m));
+  let same = 0;
+  while (same < runs[0].length && runs.every((r) => r[same] === runs[0][same])) same++;
+  if (early) { // it went on before the snapshot was stored, and its longest rest is where it was held
+    const begins = runs[0].flatMap((l, at) => (l.includes(".begins ") ? [{ at, time: Number(l.split(" ")[1]) }] : []));
+    const rests = begins.slice(1).map(({ at, time }, i) => ({ at, rest: time - begins[i].time }));
+    const { at, rest } = rests.reduce((a, b) => (b.rest > a.rest ? b : a));
+    say(`the source rested for ${rest} ms after ${at} lines, of which ${same} are in every copy`);
+    if (!(rest > 5000) || at - same > 100) problems.push("where the program was held is not to be seen");
+    before = runs[0].slice(0, Math.min(at, same));
+  }
   if (t.agent === false) {
-    let same = 0;
-    while (same < runs[0].length && runs.every((r) => r[same] === runs[0][same])) same++;
     before = { length: late ? 0 : Math.max(0, same - 400) };
   } else for (const [i, f] of forks.entries()) {
     const r = await report(client, f);

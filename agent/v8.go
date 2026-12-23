@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"maps"
 	"math"
 	"slices"
 	"time"
@@ -15,6 +16,18 @@ const (
 	intCache    = 6 * 1024
 	uuidBatch   = 128
 )
+
+// pagesOf are the parts of memory that these pages are, those side by side as one.
+func pagesOf(pages map[uint64]bool) (parts spans) {
+	for _, at := range slices.Sorted(maps.Keys(pages)) {
+		if last := len(parts) - 1; last >= 0 && parts[last].to == at {
+			parts[last].to += v8Page
+		} else {
+			parts = append(parts, span{at, at + v8Page})
+		}
+	}
+	return
+}
 
 // isSmi is whether a word is a small integer from 0 to most; its value is in the upper half.
 func isSmi(w, most uint64) bool { return uint32(w) == 0 && w>>32 <= most }

@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 	"unsafe"
 )
 
@@ -119,7 +118,7 @@ func (p *process) words(at uint64, n int) ([]uint64, error) {
 
 const (
 	page    = 4096
-	chunk   = 4 << 20
+	chunk   = 1 << 20
 	overlap = 2 * page // longer than anything looked for
 )
 
@@ -129,9 +128,9 @@ type block struct {
 	fresh int // words before this one begin here; those after are the next block's too
 }
 
-// each gives visit all of the process's own memory that is there, block by
-// block, on every processor. Pages never touched are left out.
-func (p *process) each(deadline time.Time, visit func(block)) (uint64, error) {
+// each gives visit all of these parts of the process's memory that is there,
+// block by block, on every processor. Pages never touched are left out.
+func (p *process) each(parts spans, visit func(block)) (uint64, error) {
 	pagemap, err := os.Open(fmt.Sprintf("/proc/%d/pagemap", p.pid))
 	if err != nil {
 		return 0, err
@@ -139,7 +138,6 @@ func (p *process) each(deadline time.Time, visit func(block)) (uint64, error) {
 	defer pagemap.Close()
 	work := make(chan span)
 	var read atomic.Uint64
-	var late atomic.Bool
 	var wg sync.WaitGroup
 	for range runtime.NumCPU() {
 		wg.Add(1)
@@ -149,21 +147,22 @@ func (p *process) each(deadline time.Time, visit func(block)) (uint64, error) {
 			raw := unsafe.Slice((*byte)(unsafe.Pointer(&buffer[0])), chunk+overlap)
 			there := make([]byte, (chunk+overlap)/page*8)
 			for s := range work {
-				if time.Now().After(deadline) {
-					late.Store(true)
-					continue
-				}
 				whole := min(s.to, s.from+chunk+overlap) - s.from
 				n, _ := pagemap.ReadAt(there[:whole/page*8], int64(s.from/page*8))
-				pages, any := uint64(n/8), false
+				pages, first := uint64(n/8), uint64(0)
 				present := func(i uint64) bool { return i < pages && there[i*8+7]&0xC0 != 0 }
+				for first < whole/page && !present(first) {
+					first++
+				}
+				if first == whole/page {
+					continue
+				}
 				for i := uint64(0); i < whole/page; {
 					j := i
 					for j < whole/page && present(j) == present(i) {
 						j++
 					}
 					if present(i) {
-						any = true
 						k, _ := p.mem.ReadAt(raw[i*page:j*page], int64(s.from+i*page))
 						clear(raw[i*page+uint64(k) : j*page])
 						read.Add(uint64(k))
@@ -172,21 +171,16 @@ func (p *process) each(deadline time.Time, visit func(block)) (uint64, error) {
 					}
 					i = j
 				}
-				if any {
-					visit(block{s.from, buffer[:whole/8], int(min(chunk, whole) / 8)})
-				}
+				visit(block{s.from, buffer[:whole/8], int(min(chunk, whole) / 8)})
 			}
 		}()
 	}
-	for _, s := range p.writable {
+	for _, s := range parts {
 		for at := s.from; at < s.to; at += chunk {
 			work <- span{at, s.to}
 		}
 	}
 	close(work)
 	wg.Wait()
-	if late.Load() {
-		return read.Load(), errors.New("out of time")
-	}
 	return read.Load(), nil
 }
