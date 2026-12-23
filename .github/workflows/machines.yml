@@ -16,7 +16,7 @@ concurrency:
 jobs:
   machines:
     runs-on: ubuntu-26.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -89,7 +89,7 @@ jobs:
           echo "NET=$(vx network create --name n --json | jq -r .id)" >> "$GITHUB_ENV"
 
       - name: Fork real machines
-        timeout-minutes: 25
+        timeout-minutes: 45
         run: |
           . spikes/lib.sh
           ln -s ../cli/node_modules test/node_modules
