@@ -106,8 +106,8 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	g := &guard{report: report{State: "idle"}, libraries: map[string]string{}}
-	go g.learnLibraries()
+	g := &guard{report: report{State: "idle"}, libraries: map[string][]maker{}}
+	go g.learnMakers()
 	protocols := new(http.Protocols)
 	protocols.SetUnencryptedHTTP2(true)
 	panic((&http.Server{Handler: g, Protocols: protocols}).Serve(listener))

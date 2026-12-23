@@ -1,5 +1,5 @@
 // What the host asks of the agent inside a machine.
-const SERVICE = "forkaudit";
+export const SERVICE = "forkaudit";
 
 async function ask(client, machine, method) {
   const answer = await client.machine.service(machine, SERVICE).unary(`/forkaudit.Guard/${method}`, new Uint8Array());

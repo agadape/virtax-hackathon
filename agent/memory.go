@@ -33,21 +33,33 @@ type process struct {
 	writable spans // private and writable: where generators live
 	code     spans // executable and from a file, never made while running
 	doubts   []error
+	busy     bool     // one of its threads was stopped while it computed
+	seedless bool     // no isolate's generator was found
+	making   bool     // it was stopped while V8 made numbers
+	unread   []string // files it runs code from that cannot be read
 }
+
+// errEnded is of a process that only waits for its parent to ask how it ended.
+var errEnded = errors.New("it has ended")
 
 func open(pid int) (*process, error) {
 	dir := fmt.Sprintf("/proc/%d", pid)
+	maps, err := os.ReadFile(dir + "/maps")
+	if err != nil {
+		return nil, err
+	}
+	if len(maps) == 0 {
+		if threads, _ := os.ReadDir(dir + "/task"); len(threads) > 1 {
+			return nil, errors.New("its first thread has ended and others go on")
+		}
+		return nil, errEnded
+	}
 	mem, err := os.OpenFile(dir+"/mem", os.O_RDWR, 0)
 	if err != nil {
 		return nil, err
 	}
 	p := &process{pid: pid, mem: mem}
 	p.exe, _ = os.Readlink(dir + "/exe")
-	maps, err := os.ReadFile(dir + "/maps")
-	if err != nil {
-		mem.Close()
-		return nil, err
-	}
 	for _, line := range strings.Split(string(maps), "\n") {
 		f := strings.Fields(line)
 		if len(f) < 5 {

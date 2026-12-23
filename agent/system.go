@@ -83,6 +83,43 @@ func freeze(deadline time.Time) ([]int, error) {
 	return nil, errors.New("it did not come to rest in time")
 }
 
+// computing counts each process's threads that were stopped while they computed,
+// or while they took random bytes from the kernel, not while they waited for
+// something else. One of them may be in the middle of making numbers.
+func computing(pids []int) map[int]int {
+	n := map[int]int{}
+	getrandom := map[string]string{"amd64": "318", "arm64": "278"}[runtime.GOARCH]
+	for _, pid := range pids {
+		threads, _ := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/syscall", pid))
+		for _, thread := range threads {
+			// The system call it is in, or -1 and where its stack and its code are:
+			// nowhere, for one that has ended.
+			b, err := os.ReadFile(thread)
+			if f := strings.Fields(string(b)); err == nil && len(f) > 0 &&
+				(f[0] == "running" || f[0] == getrandom || f[0] == "-1" && f[len(f)-1] != "0x0") {
+				n[pid]++
+			}
+		}
+	}
+	return n
+}
+
+// settle freezes the application, and tries again for a while when that stopped
+// a thread in the middle of its work. Most programs soon wait for something.
+func settle(deadline time.Time) (pids []int, busy map[int]int, err error) {
+	for give := time.Now().Add(settleBudget); ; time.Sleep(time.Millisecond) {
+		if pids, err = freeze(deadline); err != nil {
+			return
+		}
+		if busy = computing(pids); len(busy) == 0 || time.Now().After(give) {
+			return
+		}
+		if err = thaw(); err != nil {
+			return
+		}
+	}
+}
+
 // kernelLog calls visit with the sequence number and text of each message of
 // the kernel's own. What a program writes there is marked as a program's.
 func kernelLog(visit func(sequence uint64, text []byte)) error {
@@ -162,92 +199,178 @@ func generation() string {
 	return string(id)
 }
 
-var opensslVersion = regexp.MustCompile(`^OpenSSL (\d+)\.(\d+)\.\d+[a-z+]* +\d`)
-
-// versionIn finds the version text OpenSSL builds into the file that holds it.
-func versionIn(path string) string {
-	f, err := os.Open(path)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || info.Size() == 0 {
-		return ""
-	}
-	whole, err := syscall.Mmap(int(f.Fd()), 0, int(info.Size()), syscall.PROT_READ, syscall.MAP_PRIVATE)
-	if err != nil {
-		return ""
-	}
-	defer syscall.Munmap(whole)
-	for b := whole; ; {
-		i := bytes.Index(b, []byte("OpenSSL "))
-		if i < 0 {
-			return ""
-		}
-		if m := opensslVersion.Find(b[i:min(i+64, len(b))]); m != nil {
-			return strings.TrimRight(string(m[:len(m)-1]), " ")
-		}
-		b = b[i+8:]
-	}
+// maker is code that makes random numbers from memory of its own.
+type maker struct {
+	name string
+	is   standing
 }
 
-// openssl is the version of OpenSSL in each file the process runs code from
-// that could hold one: the program itself, or a libcrypto.
-func (g *guard) openssl(p *process) (versions []string) {
-	for _, file := range p.files {
-		if file != p.exe && !strings.Contains(filepath.Base(file), "libcrypto") {
-			continue
+type standing int
+
+const (
+	repaired standing = iota // the agent knows it
+	secret                   // it makes keys and tokens, and the agent does not know how it keeps them
+	playful                  // the agent does not know it, and nobody should take secrets from it
+)
+
+var (
+	opensslText = regexp.MustCompile(`^OpenSSL (\d+)\.(\d+)\.\d+[a-z+]* +\d`) // the day it was made follows
+	cousinText  = regexp.MustCompile(`^OpenSSL \d+\.\d+\.\d+ \(compatible; ([\w-]+)`)
+	libreText   = regexp.MustCompile(`^LibreSSL \d+\.\d+`)
+	nodeText    = regexp.MustCompile(`^nodejs\.org/download/release/v(\d+)\.`)
+	goText      = []byte("\xff Go buildinf:")
+)
+
+// The versions whose memory the agent knows, each tried on real machines.
+var knownNode = []string{"20", "22", "24", "26"}
+
+// makersIn finds the makers of random numbers in a file by the texts they carry.
+func makersIn(whole []byte) (found []maker) {
+	add := func(name []byte, known bool) {
+		m := maker{strings.TrimRight(string(name), " "), secret}
+		if known {
+			m.is = repaired
 		}
-		whole := fmt.Sprintf("/proc/%d/root%s", p.pid, file)
-		info, err := os.Stat(whole)
-		if err != nil {
-			continue
+		found = append(found, m)
+	}
+	// first finds the first place where a text begins with the word and matches.
+	first := func(word string, text *regexp.Regexp) [][]byte {
+		for b := whole; ; {
+			i := bytes.Index(b, []byte(word))
+			if i < 0 {
+				return nil
+			}
+			if m := text.FindSubmatch(b[i:min(i+80, len(b))]); m != nil {
+				return m
+			}
+			b = b[i+len(word):]
 		}
-		key := fmt.Sprint(file, info.Size(), info.ModTime())
-		g.libraryMu.Lock()
-		version, known := g.libraries[key]
-		g.libraryMu.Unlock()
-		if !known {
-			version = versionIn(whole)
-			g.libraryMu.Lock()
-			g.libraries[key] = version
-			g.libraryMu.Unlock()
-		}
-		if version != "" {
-			versions = append(versions, version)
-		}
+	}
+	if m := first("OpenSSL ", opensslText); m != nil {
+		minor, _ := strconv.Atoi(string(m[2]))
+		add(m[0][:len(m[0])-1], string(m[1]) == "3" || string(m[1]) == "4" && minor <= 1)
+	}
+	if m := first("OpenSSL ", cousinText); m != nil {
+		add(m[1], false)
+	}
+	if m := first("LibreSSL ", libreText); m != nil {
+		add(m[0], false)
+	}
+	if m := first("nodejs.org/", nodeText); m != nil {
+		add(append([]byte("Node "), m[1]...), slices.Contains(knownNode, string(m[1])))
+	}
+	if bytes.Contains(whole, goText) { // its crypto/rand asks the kernel each time
+		found = append(found, maker{"Go's math/rand", playful})
 	}
 	return
 }
 
-// learnLibraries reads the application's files ahead, so that a capture need not wait for it.
-func (g *guard) learnLibraries() {
+// makersNamed are those known by the name of a file.
+var makersNamed = []struct {
+	file *regexp.Regexp
+	maker
+}{
+	{regexp.MustCompile(`/bun$`), maker{"Bun", secret}},
+	{regexp.MustCompile(`/deno$`), maker{"Deno", secret}},
+	{regexp.MustCompile(`/libjvm\.so`), maker{"Java", secret}},
+	{regexp.MustCompile(`/libgcrypt[.-]`), maker{"libgcrypt", secret}},
+	{regexp.MustCompile(`/libgnutls[.-]`), maker{"GnuTLS", secret}},
+	{regexp.MustCompile(`/lib(softokn|freebl)`), maker{"NSS", secret}},
+	{regexp.MustCompile(`/lib(mbedcrypto|tfpsacrypto)[.-]`), maker{"Mbed TLS", secret}},
+	{regexp.MustCompile(`/libwolfssl[.-]`), maker{"wolfSSL", secret}},
+	{regexp.MustCompile(`/numpy/random/`), maker{"numpy.random", playful}},
+	{regexp.MustCompile(`/libruby[.-]|/ruby[\d.]*$`), maker{"Ruby's Random", playful}},
+	{regexp.MustCompile(`/(lib)?php[\d.]*(-fpm|-cgi|\.so)?$`), maker{"PHP's mt_rand", playful}},
+	{regexp.MustCompile(`/beam\.smp$`), maker{"Erlang's rand", playful}},
+	{regexp.MustCompile(`/(lib)?python3\.\d+(\.so[\d.]*)?$`), maker{"Python's random", repaired}},
+	{regexp.MustCompile(`/(lib)?python3\.\d+t`), maker{"the random of a Python without its lock", playful}},
+}
+
+// quiet are programs that make no random numbers for anyone.
+var quiet = regexp.MustCompile(`/(busybox|dash|bash|sh|sleep|cat|tail|tee|tini(-static)?|dumb-init|docker-init|catatonit|gosu|su-exec)$`)
+
+// makers are all in the files the process runs code from.
+func (g *guard) makers(p *process) (all []maker) {
+	for _, file := range p.files {
+		for _, n := range makersNamed {
+			if n.file.MatchString(file) {
+				all = append(all, n.maker)
+			}
+		}
+		path := fmt.Sprintf("/proc/%d/root%s", p.pid, file)
+		info, err := os.Stat(path)
+		if err != nil {
+			p.unread = append(p.unread, file)
+			continue
+		}
+		key := fmt.Sprint(file, info.Size(), info.ModTime().UnixNano())
+		g.libraryMu.Lock()
+		found, known := g.libraries[key]
+		g.libraryMu.Unlock()
+		if !known {
+			if found, err = readMakers(path, info.Size()); err != nil {
+				p.unread = append(p.unread, file)
+				continue
+			}
+			g.libraryMu.Lock()
+			g.libraries[key] = found
+			g.libraryMu.Unlock()
+		}
+		all = append(all, found...)
+	}
+	return
+}
+
+func readMakers(path string, size int64) ([]maker, error) {
+	f, err := os.Open(path)
+	if err != nil || size == 0 {
+		return nil, err
+	}
+	defer f.Close()
+	whole, err := syscall.Mmap(int(f.Fd()), 0, int(size), syscall.PROT_READ, syscall.MAP_PRIVATE)
+	if err != nil {
+		return nil, err
+	}
+	defer syscall.Munmap(whole)
+	return makersIn(whole), nil
+}
+
+// learnMakers reads the application's files ahead, so that a capture need not wait for it.
+func (g *guard) learnMakers() {
 	for ; ; time.Sleep(time.Second) {
 		for _, pid := range applicationPids() {
 			if p, err := open(pid); err == nil {
-				g.openssl(p)
+				g.makers(p)
 				p.mem.Close()
 			}
 		}
 	}
 }
 
-// judgeLibraries refuses an OpenSSL whose memory the agent does not know, and
-// says whether there is one that it does.
-func (g *guard) judgeLibraries(p *process) (supported bool) {
-	versions := g.openssl(p)
-	for _, v := range versions {
-		if !slices.Contains(g.report.Libraries, v) {
-			g.report.Libraries = append(g.report.Libraries, v)
-		}
-		m := opensslVersion.FindStringSubmatch(v + " 0")
-		minor, _ := strconv.Atoi(m[2])
-		if m[1] != "3" || minor > 5 {
-			g.refuse("process %d uses %s, whose generators the agent does not know", p.pid, v)
+// judge refuses makers of secrets that the agent does not know, and warns of
+// others. It answers what the agent knows there, and whether it is sure of all.
+func (g *guard) judge(p *process) (knows map[string]bool, sure bool) {
+	knows = map[string]bool{}
+	all := g.makers(p)
+	for i, m := range all {
+		if slices.Contains(all[:i], m) {
 			continue
 		}
-		supported = true
+		switch m.is {
+		case secret:
+			g.refuse("process %d has %s, whose generators the agent does not know", p.pid, m.name)
+		case playful:
+			g.warn("process %d: %s is not repaired", p.pid, m.name)
+		case repaired:
+			kind, _, _ := strings.Cut(m.name, " ")
+			knows[kind] = true
+			if !slices.Contains(g.report.Libraries, m.name) {
+				g.report.Libraries = append(g.report.Libraries, m.name)
+			}
+		}
 	}
-	return
+	for _, file := range p.unread {
+		g.warn("process %d runs code from %s, which cannot be read", p.pid, file)
+	}
+	return knows, len(all) > 0 || quiet.MatchString(p.exe)
 }

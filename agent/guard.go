@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,7 @@ import (
 const (
 	hookBudget   = 4 * time.Second // init waits 5 s for a hook, then goes on without its answer
 	reseedBudget = 3 * time.Second
+	settleBudget = 300 * time.Millisecond
 	// A machine that was captured without the host tool is let go after this:
 	// long after the snapshot, which virtax takes as soon as the hook answers.
 	unattended = 15 * time.Second
@@ -24,11 +26,12 @@ type config struct {
 
 // report is what the agent did, for the host and for people.
 type report struct {
-	State     string         `json:"state"` // idle, held, released, protected, refused
+	State     string         `json:"state"` // idle, held, released, protected, partial, refused
 	Copy      bool           `json:"copy"`
 	Because   string         `json:"because,omitempty"` // why it was released
 	Refusals  []string       `json:"refusals,omitempty"`
 	Warnings  []string       `json:"warnings,omitempty"`
+	Notes     []string       `json:"notes,omitempty"`
 	Found     map[string]int `json:"found,omitempty"`
 	Repaired  map[string]int `json:"repaired,omitempty"`
 	Kept      map[string]int `json:"kept,omitempty"`
@@ -52,7 +55,7 @@ type guard struct {
 	forked bool // this memory was copied since it was held
 
 	libraryMu sync.Mutex
-	libraries map[string]string
+	libraries map[string][]maker // by file
 }
 
 func ms(since time.Time) float64 { return float64(time.Since(since).Microseconds()) / 1000 }
@@ -77,6 +80,10 @@ func (g *guard) warn(format string, a ...any) {
 	g.report.Warnings = append(g.report.Warnings, fmt.Sprintf(format, a...))
 }
 
+func (g *guard) note(format string, a ...any) {
+	g.report.Notes = append(g.report.Notes, fmt.Sprintf(format, a...))
+}
+
 // beforeCapture freezes the application and, while it is still, finds every
 // generator. A fork has the same addresses, so it need not look again.
 func (g *guard) beforeCapture() {
@@ -85,31 +92,56 @@ func (g *guard) beforeCapture() {
 	if g.forked && g.report.State == "refused" {
 		return // a copy of an unsafe copy is no safer
 	}
-	deadline := time.Now().Add(hookBudget)
-	g.report = report{State: "held", Found: map[string]int{}}
-	g.held, g.forked, g.id = nil, false, generation()
+	g.forked, g.id = false, generation()
 	g.holds++
 	go g.releaseUnattended(g.holds)
+	g.hold(time.Now().Add(hookBudget))
+}
+
+// hold stops the application where all of its generators can be found. When it
+// came at a bad moment it tries another, as long as there is time.
+func (g *guard) hold(deadline time.Time) {
+	for {
+		start := time.Now()
+		if again := g.look(deadline); !again || time.Now().Add(time.Since(start)).After(deadline) || thaw() != nil {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// look freezes the application and finds its generators. It answers whether it
+// came at a bad moment, and another would do.
+func (g *guard) look(deadline time.Time) (again bool) {
+	g.report = report{State: "held", Found: map[string]int{}}
+	g.held = nil
 	mark, err := lastKernelMessage()
 	if err != nil {
 		g.refuse("the kernel log cannot be read: %v", err)
 	}
 	g.mark = mark
 	start := time.Now()
-	pids, err := freeze(deadline)
+	pids, busy, err := settle(deadline)
 	g.report.FreezeMs, g.report.Processes = ms(start), len(pids)
 	if err != nil {
 		g.refuse("the application cannot be frozen: %v", err)
-		return
+		return false
 	}
 	start = time.Now()
 	for _, pid := range pids {
 		p, err := open(pid)
+		if errors.Is(err, errEnded) {
+			continue
+		}
 		if err != nil {
 			g.refuse("process %d cannot be read: %v", pid, err)
 			continue
 		}
-		supported := g.judgeLibraries(p)
+		if n := busy[pid]; n > 0 {
+			p.busy = true
+			g.warn("process %d: %d threads never stopped computing, and a number that one was making may be in every copy", pid, n)
+		}
+		knows, sure := g.judge(p)
 		targets, read, err := p.scan(deadline)
 		p.mem.Close()
 		if err != nil {
@@ -118,34 +150,58 @@ func (g *guard) beforeCapture() {
 		for _, doubt := range p.doubts {
 			g.refuse("process %d: %v", pid, doubt)
 		}
+		if p.making {
+			again = true
+			g.refuse("process %d was stopped while Math.random made its next numbers", pid)
+		}
 		g.report.ScannedMB += int(read >> 20)
 		g.held = append(g.held, targets...)
-		openssl, script, crypto := 0, false, false
-		for _, t := range targets {
-			g.report.Found[t.kind]++
-			switch t.kind {
-			case kindOpenSSL:
-				openssl++
-			case kindV8:
-				script = true
-			case kindInt:
-				crypto = true
-			}
+		has := count(targets)
+		for kind, n := range has {
+			g.report.Found[kind] += n
 		}
-		if openssl > 0 && !crypto && (script || filepath.Base(p.exe) == "node") {
-			g.warn("process %d is Node, and its crypto module was not found", pid)
+		if knows["Node"] && has[kindInt] == 0 {
+			g.note("process %d has not loaded Node's crypto module", pid)
 		}
-		if len(targets) == 0 && !supported {
+		if has[kindV8] > 0 && !knows["Node"] {
+			g.warn("process %d runs JavaScript, but in no Node the agent knows", pid)
+		}
+		if p.seedless {
+			g.warn("process %d: Math.random would repeat in a JavaScript context first used after the fork", pid)
+		}
+		if len(targets) == 0 && !sure {
 			g.warn("process %d (%s) has nothing the agent knows", pid, filepath.Base(p.exe))
 		}
-		if supported && openssl == 0 {
-			g.warn("process %d has OpenSSL but no generator in use yet", pid)
+		if knows["OpenSSL"] && has[kindOpenSSL] == 0 {
+			g.note("process %d has not used its OpenSSL's generator", pid)
 		}
 	}
 	g.report.ScanMs = ms(start)
 	if g.config.Strict && len(g.report.Warnings) > 0 {
 		g.refuse("strict: %d warnings", len(g.report.Warnings))
 	}
+	return again
+}
+
+// count is how many generators of each kind there are, without their old copies.
+func count(targets []target) map[string]int {
+	n, known := map[string]int{}, map[string]bool{}
+	for _, t := range targets {
+		if whose := fmt.Sprint(t.kind, t.pid, " ", t.of); !known[whose] {
+			known[whose] = true
+			n[t.kind]++
+		}
+	}
+	return n
+}
+
+// keeps is whether the owner wants this kind copied as it is, which only a
+// generator that makes no secrets can be.
+func (g *guard) keeps(kind string) bool {
+	if kind == kindSeed {
+		kind = kindV8
+	}
+	return (kind == kindV8 || kind == kindPython) && slices.Contains(g.config.Keep, kind)
 }
 
 // afterFork runs in the copy: nothing of the application has run yet.
@@ -166,12 +222,29 @@ func (g *guard) afterFork() {
 	if g.report.State == "refused" {
 		return
 	}
-	start = time.Now()
-	g.report.Repaired, g.report.Kept = map[string]int{}, map[string]int{}
+	g.repairHeld()
+	if g.report.State == "refused" {
+		return
+	}
+	if err := thaw(); err != nil {
+		g.refuse("the application cannot be thawed: %v", err)
+		return
+	}
+	g.report.State = "protected"
+	if len(g.report.Warnings) > 0 { // what is known was repaired, and there is more
+		g.report.State = "partial"
+	}
+}
+
+// repairHeld gives every generator that was found fresh state, but those the
+// owner wants to keep.
+func (g *guard) repairHeld() {
+	start := time.Now()
+	var kept, repaired []target
 	byProcess := map[int][]target{}
 	for _, t := range g.held {
-		if slices.Contains(g.config.Keep, t.kind) && (t.kind == kindV8 || t.kind == kindPython) {
-			g.report.Kept[t.kind]++
+		if g.keeps(t.kind) {
+			kept = append(kept, t)
 			continue
 		}
 		byProcess[t.pid] = append(byProcess[t.pid], t)
@@ -187,19 +260,12 @@ func (g *guard) afterFork() {
 				g.refuse("process %d, %s at %x: %v", pid, t.kind, t.at, err)
 				continue
 			}
-			g.report.Repaired[t.kind]++
+			repaired = append(repaired, t)
 		}
 		p.mem.Close()
 	}
+	g.report.Repaired, g.report.Kept = count(repaired), count(kept)
 	g.report.RepairMs = ms(start)
-	if g.report.State == "refused" {
-		return
-	}
-	if err := thaw(); err != nil {
-		g.refuse("the application cannot be thawed: %v", err)
-		return
-	}
-	g.report.State = "protected"
 }
 
 // afterWake is the same machine going on after a hibernation, not a copy.

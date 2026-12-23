@@ -10,79 +10,127 @@ const network = await client.network.get(process.env.NET);
 const nodeApp = readFileSync(new URL("app.js", import.meta.url), "utf8"), pyApp = readFileSync(new URL("app.py", import.meta.url), "utf8");
 // The machine outlives the program, so that a program that died can be asked why.
 const keep = (run) => ["sh", "-c", `${run} 2>/tmp/errors; echo "ended with $?" >>/tmp/errors; sleep 9999`];
-const node = (tag, more = {}) => ({ image: `docker.io/library/node:${tag}`, command: keep('node -e "$SRC"'), env: { SRC: nodeApp, ...more } });
-const python = (tag) => ({ image: `docker.io/library/python:${tag}`, command: keep('python -c "$SRC"'), env: { SRC: pyApp } });
+const from = (image) => (image.includes("/") ? image : `docker.io/library/${image}`);
+const node = (image, env = {}, first = "") => ({ image: from(image), command: keep(`${first}node -e "$SRC"`), env: { SRC: nodeApp, ...env } });
+const python = (image, env = {}) => ({ image: from(image), command: keep('python -c "$SRC"'), env: { SRC: pyApp, ...env } });
+const LATE = { LATE: "1" }; // the program makes its first random value after the snapshot
+const STRANGER = "cp /bin/busybox /tmp/busybox-stranger; /tmp/busybox-stranger sleep 9999 & "; // a program the agent does not know
 const cases = [
-  { name: "node22 without agent", ...node("22-alpine"), agent: false, expect: "copied" },
-  { name: "node20", ...node("20-alpine") },
-  { name: "node22", ...node("22-alpine") },
-  { name: "node24", ...node("24-alpine") },
-  { name: "node22 debian", ...node("22-slim") },
-  { name: "node22 1GiB", ...node("22-alpine", { BIG: String(1 << 30) }), memory: GiB(3) },
-  { name: "python3.12", ...python("3.12-alpine") },
-  { name: "python3.12 openssl3.0", ...python("3.12-slim-bookworm") },
-  { name: "openssl1.1", ...python("3.9-slim-bullseye"), expect: "refused" },
+  { name: "node26 without agent", ...node("node:26-alpine"), agent: false, states: ["copied"] },
+  { name: "node26 late without agent", ...node("node:26-alpine", LATE), agent: false, states: ["copied"] },
+  { name: "node26", ...node("node:26-alpine") },
+  { name: "node26 late", ...node("node:26-alpine", LATE) },
+  { name: "node26 busy", ...node("node:26-alpine", { BUSY: "1" }), states: ["protected", "partial"] },
+  { name: "node26 debian", ...node("node:26-slim") },
+  { name: "node26 1GiB", ...node("node:26-alpine", { BIG: String(1 << 30) }), memory: GiB(3) },
+  { name: "node26 unattended", ...node("node:26-alpine"), unattended: true },
+  { name: "node26 stranger", ...node("node:26-alpine", {}, STRANGER), states: ["partial"] },
+  { name: "node26 stranger strict", ...node("node:26-alpine", {}, STRANGER), config: { strict: true }, states: ["refused"] },
+  { name: "node24", ...node("node:24-alpine") },
+  { name: "node24 late", ...node("node:24-alpine", LATE) },
+  { name: "node22", ...node("node:22-alpine") },
+  { name: "node22 late", ...node("node:22-alpine", LATE) },
+  { name: "node20", ...node("node:20-alpine") },
+  { name: "node20 late", ...node("node:20-alpine", LATE) },
+  { name: "python3.15", ...python("python:3.15-slim") },
+  { name: "python3.14", ...python("python:3.14-alpine") },
+  { name: "python3.14 late", ...python("python:3.14-alpine", LATE) },
+  { name: "python3.14 keep", ...python("python:3.14-alpine"), config: { keep: ["python-random"] }, kept: ["random", "Random()"] },
+  { name: "python3.14 cryptography", ...python("localhost:5000/python-cryptography:1") },
+  { name: "python3.12 openssl3.0", ...python("python:3.12-slim-bookworm") },
+  { name: "python3.9 openssl1.1", ...python("python:3.9-slim-bullseye"), states: ["refused"] },
 ];
 const devices = () => [client.machine.device.net({ name: "eth0", network })];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const lines = async (m) => {
-  const ran = await client.machine.exec(m, ["cat", "/tmp/ticks"]);
-  return Buffer.from(ran.output).toString().split("\n").slice(0, -1);
-};
-const only = process.argv[2], again = Number(process.argv[3] ?? 1);
+const run = async (m, ...command) => Buffer.from((await client.machine.exec(m, command)).output).toString();
+const lines = async (m) => (await run(m, "sh", "-c", "cat /tmp/ticks 2>/dev/null")).split("\n").slice(0, -1);
+
+async function test(t, say, made) {
+  const problems = [], late = Boolean(t.env.LATE), states = t.states ?? ["protected"];
+  const source = await start(client, {
+    name: t.name, from: await client.image.oci(t.image), command: t.command, env: t.env, devices: devices(),
+    ...(t.memory ? { memory: t.memory } : {}), services: t.agent === false ? [] : [{ service: "forkaudit", config: t.config ?? {} }],
+  });
+  made.push(source);
+  await sleep(8000);
+
+  let before = [], point;
+  const count = async () => { before = await lines(source); };
+  if (t.agent === false || t.unattended) {
+    point = await client.machine.capture(source, {}, { wait: true });
+    if (t.unattended) await count(); // nobody lets the source go on yet
+  } else {
+    const taken = await capture(client, source, {}, count);
+    point = taken.point;
+    say("source", JSON.stringify({ heldMs: taken.heldMs, ...taken.source }));
+  }
+  const forks = [];
+  for (let i = 0; i < 3; i++) { const f = await fork(client, point, { name: `${t.name} ${i}`, devices: devices() }); forks.push(f); made.push(f); }
+  const machines = [source, ...forks];
+  if (t.unattended) {
+    for (let i = 0; i < 20 && (await report(client, source)).state !== "released"; i++) await sleep(1000);
+    say("source", JSON.stringify(await report(client, source)));
+  }
+  if (late) for (const m of machines) await run(m, "touch", "/tmp/go");
+  await sleep(4000);
+
+  for (const [i, m] of machines.entries()) {
+    const output = await run(m, "sh", "-c", "cat /tmp/errors; dmesg | grep -iE 'killed process|segfault|general protection|trap ' | tail -5");
+    if (output) problems.push(`the program in machine ${i}: ${output.slice(0, 1500)}`);
+  }
+  const runs = [];
+  for (const m of machines) runs.push(await lines(m));
+  if (t.agent === false) {
+    let same = 0;
+    while (same < runs[0].length && runs.every((r) => r[same] === runs[0][same])) same++;
+    before = { length: late ? 0 : Math.max(0, same - 400) };
+  } else for (const [i, f] of forks.entries()) {
+    const r = await report(client, f);
+    say(`fork ${i}`, JSON.stringify(r));
+    if (!states.includes(r.state)) problems.push(`fork ${i} is ${r.state}`);
+  }
+
+  // What was begun before the snapshot may have been made before it too.
+  const tickOf = (label, tick) => `${label.split(".")[0]} ${tick}`;
+  const begun = new Set(Array.from(before).map((l) => l?.split(" ") ?? []).filter(([l]) => l?.endsWith(".begins")).map(([l, , tick]) => tickOf(l, tick)));
+  const kinds = {}, owners = new Map();
+  let caught = 0;
+  runs.forEach((r, i) => r.slice(before.length).forEach((l) => {
+    const [label, value, tick] = l.split(" "), kind = label.split(".").slice(1).join(".");
+    if (kind === "begins") return;
+    if (kind === "data") { if (value !== "whole") problems.push(`${label} is broken in ${i}`); return; }
+    if (begun.has(tickOf(label, tick))) { caught++; return; }
+    const k = (kinds[label] ??= { kind, values: 0, copied: 0 }); k.values++;
+    const key = `${kind} ${value}`;
+    if (owners.has(key) && owners.get(key) !== i) k.copied++; else owners.set(key, i);
+  }));
+  const all = Object.entries(kinds), total = (of, from = all) => from.reduce((n, [, k]) => n + k[of], 0);
+  say(`${total("values")} values from ${all.length} generators after the snapshot, ${total("copied")} copied; ${caught} being made at it left out; new lines per machine ${runs.map((r) => r.length - before.length)}`);
+  if (total("copied")) say("copied from", all.filter(([, k]) => k.copied).map(([l, k]) => `${l}=${k.copied}/${k.values}`).join(" "));
+  const kept = all.filter(([, k]) => t.kept?.includes(k.kind)), others = all.filter(([, k]) => !t.kept?.includes(k.kind));
+  if ((total("copied", others) > 0) !== states.includes("copied")) problems.push(`${total("copied", others)} copied values`);
+  if (t.kept && !total("copied", kept)) problems.push("what was to be kept was not");
+  runs.forEach((r, i) => {
+    const ran = r.length > before.length, should = i === 0 || !states.includes("refused");
+    if (ran !== should) problems.push(`machine ${i} ${ran ? "ran" : "did not run"}`);
+  });
+  return problems;
+}
+
+const only = process.argv[2]?.split(",").filter(Boolean) ?? [], again = Number(process.argv[3] ?? 1);
 let failed = 0;
-for (const t of cases.filter((t) => !only || only.split(",").some((o) => t.name.includes(o))).flatMap((t) => Array(again).fill(t))) {
+// Names of cases to run, and with a ! before them, not to run.
+const not = only.filter((o) => o[0] === "!").map((o) => o.slice(1)), yes = only.filter((o) => o[0] !== "!");
+const wanted = ({ name }) => (!yes.length || yes.some((o) => name.includes(o))) && !not.some((o) => name.includes(o));
+for (const t of cases.filter(wanted).flatMap((t) => Array(again).fill(t))) {
   const say = (...a) => console.log("RESULT", `[${t.name}]`, ...a);
-  const problems = [], made = [];
-  try {
-    const source = await start(client, {
-      name: t.name, from: await client.image.oci(t.image), command: t.command, env: t.env, devices: devices(),
-      ...(t.memory ? { memory: t.memory } : {}), services: t.agent === false ? [] : [{ service: "forkaudit", config: {} }],
-    });
-    made.push(source);
-    await sleep(8000);
-    let before = [], point, heldMs = 0;
-    const count = async () => { before = await lines(source); };
-    if (t.agent === false) { point = await client.machine.capture(source, {}, { wait: true }); }
-    else {
-      const taken = await capture(client, source, {}, count);
-      ({ point, heldMs } = taken);
-      say("source", JSON.stringify({ heldMs, ...taken.source }));
-    }
-    const forks = [];
-    for (let i = 0; i < 3; i++) { const f = await fork(client, point, { name: `${t.name} ${i}`, devices: devices() }); forks.push(f); made.push(f); }
-    await sleep(4000);
-    const runs = [];
-    for (const [i, m] of [source, ...forks].entries()) {
-      const { output } = await client.machine.exec(m, ["sh", "-c", "cat /tmp/errors; dmesg | grep -iE 'killed process|segfault|general protection|trap ' | tail -5"]);
-      if (output.length) problems.push(`the program in machine ${i}: ${Buffer.from(output).toString().slice(0, 1500)}`);
-    }
-    for (const m of [source, ...forks]) runs.push(await lines(m));
-    if (t.agent === false) { let n = 0; while (runs.every((r) => r[n] === runs[0][n] && n < r.length)) n++; before = { length: Math.max(0, n - 400) }; }
-    else for (const [i, f] of forks.entries()) {
-      const r = await report(client, f);
-      say(`fork ${i}`, JSON.stringify(r));
-      if (r.state !== (t.expect ?? "protected")) problems.push(`fork ${i} is ${r.state}`);
-    }
-    const kinds = {}, owners = new Map();
-    runs.forEach((run, i) => run.slice(before.length).forEach((l) => {
-      const [label, value] = l.split(" "), kind = label.split(".").slice(1).join(".");
-      if (kind === "data") { if (value !== "whole") problems.push(`${label} is broken in ${i}`); return; }
-      const k = (kinds[label] ??= { values: 0, copied: 0 }); k.values++;
-      const key = kind + value; if (owners.has(key) && owners.get(key) !== i) k.copied++; else owners.set(key, i);
-    }));
-    const copied = Object.values(kinds).reduce((n, k) => n + k.copied, 0), values = Object.values(kinds).reduce((n, k) => n + k.values, 0);
-    say(`${values} values from ${Object.keys(kinds).length} generators after the snapshot, ${copied} copied; new lines per machine ${runs.map((r) => r.length - before.length)}`);
-    if (copied) say("copied from", Object.entries(kinds).filter(([, k]) => k.copied).map(([l, k]) => `${l}=${k.copied}/${k.values}`).join(" "));
-    if ((copied > 0) !== (t.expect === "copied")) problems.push(`${copied} copied values`);
-    runs.forEach((r, i) => {
-      const ran = r.length > before.length, should = i === 0 || t.expect !== "refused";
-      if (ran !== should) problems.push(`machine ${i} ${ran ? "ran" : "did not run"}`);
-    });
-  } catch (error) { problems.push(`${error.code ?? ""} ${error.stack ?? error}`); }
-  if (problems.length) for (const m of made.slice(0, 2)) {
-    const ran = await client.machine.exec(m, ["dmesg"]).catch((e) => ({ output: String(e) }));
-    say("log", Buffer.from(ran.output).toString().split("\n").filter((l) => /forkaudit:|panic:|goroutine|\.go:|oom|killed/i.test(l)).slice(0, 40).join(" | "));
+  const made = [];
+  const problems = await test(t, say, made).catch((error) => [`${error.code ?? ""} ${error.stack ?? error}`]);
+  if (problems.length) for (const m of made) {
+    const { phase, wanted, waiting, calledOff, ended } = await client.machine.get(m).catch((e) => ({ phase: String(e) }));
+    const log = await run(m, "dmesg").catch(String);
+    say("machine", JSON.stringify({ phase, wanted, waiting, calledOff, ended }));
+    say("log", log.split("\n").filter((l) => /forkaudit:|panic:|goroutine|\.go:|oom|killed/i.test(l)).slice(0, 40).join(" | "));
   }
   say(problems.length ? `FAIL ${problems.join("; ")}` : "PASS");
   failed += problems.length > 0;
