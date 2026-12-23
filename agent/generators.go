@@ -21,15 +21,22 @@ const (
 
 // target is one generator in one process. A snapshot keeps its address.
 type target struct {
-	kind   string
-	pid    int
-	at     uint64   // what is written
-	of     uint64   // whose it is: V8 leaves old copies of what it moved, and each is written
-	state  uint64   // v8-math: the generator's two words; v8-seed: what points to it; node: the first cache's variable
-	form   form     // v8-math: how a number is made of the state
-	spent  uint64   // node: what says that all of the cache is used
-	arrays []uint64 // node: the variables that hold bytes to write too
-	was    []uint64 // v8-seed: its numbers, which proved it
+	kind    string
+	pid     int
+	at      uint64   // what is written
+	of      uint64   // whose it is: V8 leaves old copies of what it moved, and each is written
+	state   uint64   // v8-math: the generator's two words; v8-seed: what points to it; node: the first cache's variable
+	form    form     // v8-math: how a number is made of the state
+	left    uint64   // v8-math: the variable that says how many numbers are left
+	was     []uint64 // v8-seed: its numbers, which proved it
+	code    span     // openssl: where its functions are
+	keys    spans    // openssl: where the function is that makes keys
+	spent   uint64   // node: what says that all of the cache is used
+	bytes   []span   // node: the cache itself, where its bytes are random
+	context uint64   // node: the module's, as V8 points to it
+	filling uint64   // node: the variable that says that new bytes are on their way
+	ended   bool     // node: what is left of a thread that has ended
+	live    bool     // node: a thread may be using it, or new bytes be on their way
 }
 
 var errChanged = errors.New("it is not what was found there")
@@ -61,8 +68,14 @@ func (p *process) scan(deadline time.Time) ([]target, uint64, error) {
 			at := b.at + uint64(i)*8
 			switch w := b.words[i:]; {
 			case w[0] == 0:
-			case p.isDRBG(w) && p.drbgCode(at):
-				add(target{kind: kindOpenSSL, pid: p.pid, at: at, of: at})
+			case p.isDRBG(w) && p.drbgCode(at) != span{}:
+				if w[10] != 0 {
+					add(target{kind: kindOpenSSL, pid: p.pid, at: at, of: at, code: p.drbgCode(at), keys: p.keys})
+					break
+				}
+				mu.Lock()
+				p.making = "OpenSSL was making a generator"
+				mu.Unlock()
 			case p.bytesOf(w, intCache) != 0:
 				mu.Lock()
 				for _, back := range []uint64{40, 48, 56} { // the object this is in; one of them is its start
@@ -118,15 +131,17 @@ func (p *process) scan(deadline time.Time) ([]target, uint64, error) {
 			if !isSmi(w[0], 64) || !isTagged(w[1]) || !isTagged(w[2]) || !caches[w[2]-1] {
 				continue
 			}
-			t := target{kind: kindV8, pid: p.pid, at: w[2] - 1 + 16, of: w[2], state: w[1] - 1 + 16}
+			t := target{kind: kindV8, pid: p.pid, at: w[2] - 1 + 16, of: w[2], state: w[1] - 1 + 16, left: b.at + uint64(i)*8}
 			form, making := p.provesV8(t)
-			if t.form = form; form > unused && !making {
+			if t.form = form; form > unused {
 				add(t)
 			}
 			mu.Lock()
-			p.making = p.making || making
+			if making {
+				p.making = "Math.random was making its next numbers"
+			}
 			if form != 0 {
-				pages[(b.at+uint64(i)*8)&^(v8Page-1)] = true
+				pages[t.left&^(v8Page-1)] = true
 			}
 			mu.Unlock()
 		}
@@ -140,7 +155,15 @@ func (p *process) scan(deadline time.Time) ([]target, uint64, error) {
 		p.doubts = append(p.doubts, errors.New("Node's crypto module is loaded, and not where the agent can find it"))
 	}
 	if p.javascript = len(pages) > 0; p.javascript {
-		seeds, sure := p.isolateGenerators(pages)
+		for _, t := range found {
+			if t.context != 0 {
+				pages[t.context&^(v8Page-1)] = true
+			}
+		}
+		seeds, ended, sure := p.isolateGenerators(pages)
+		for i, t := range found {
+			found[i].ended = t.context != 0 && ended[t.context&^(v8Page-1)]
+		}
 		found, p.unseeded = append(found, seeds...), !sure
 	}
 	return found, read + again, err
@@ -148,6 +171,7 @@ func (p *process) scan(deadline time.Time) ([]target, uint64, error) {
 
 // OpenSSL 3.0 to 4.1: struct prov_drbg_st of providers/implementations, from
 // fork_id on. fork_id is the program's own pid; max_request is two words further.
+// Until a new one has its first seed its reseed_time is 0, and its state an error.
 func (p *process) isDRBG(w []uint64) bool {
 	if len(w) < 16 || w[2] != 1<<16 || uint32(w[0]) != p.inside {
 		return false
@@ -155,21 +179,22 @@ func (p *process) isDRBG(w []uint64) bool {
 	strength := uint32(w[1])
 	return (strength == 128 || strength == 192 || strength == 256) &&
 		w[9]>>32 <= 1<<24 && // reseed_interval
-		w[10] > 1e9 && w[10] < 1<<33 && // reseed_time
+		(w[10] > 1e9 && w[10] < 1<<33 || w[10] == 0 && uint32(w[15]) == 2) && // reseed_time
 		w[11] <= 1<<20 && // reseed_time_interval
 		uint32(w[15]) <= 2 // state
 }
 
-// drbgCode proves a DRBG by its four functions, which must lie in a file's code.
-// Before 3.4 the struct has one more pointer between them and fork_id.
-func (p *process) drbgCode(forkIDAt uint64) bool {
+// drbgCode proves a DRBG by its four functions, which must lie in a file's code,
+// and answers where they and those that call them are. Before 3.4 the struct has
+// one more pointer between them and fork_id.
+func (p *process) drbgCode(forkIDAt uint64) span {
 	for _, back := range []uint64{112, 120} {
 		f, err := p.words(forkIDAt-back+16, 4)
-		if err == nil && p.code.has(f[0]) && p.code.has(f[1]) && p.code.has(f[2]) && p.code.has(f[3]) {
-			return true
+		if err == nil && !slices.ContainsFunc(f, func(at uint64) bool { return !p.code.has(at) }) {
+			return span{slices.Min(f) - 2*page, slices.Max(f) + 4*page}
 		}
 	}
-	return false
+	return span{}
 }
 
 // CPython: random.Random is an object head, an index and 624 words.
@@ -209,26 +234,27 @@ func (p *process) repair(t target) error {
 	case kindOpenSSL:
 		// OpenSSL reseeds by itself, in its own locks, when fork_id is not getpid().
 		w, err := p.words(t.at, 16)
-		if err != nil || !p.isDRBG(w) || !p.drbgCode(t.at) {
+		if err != nil || !p.isDRBG(w) || p.drbgCode(t.at) != t.code {
 			return errChanged
 		}
 		return write(t.at, make([]byte, 4))
 	case kindUUID, kindInt:
 		again, err := p.nodeCaches(t.state)
-		if err != nil || !slices.ContainsFunc(again, func(a target) bool { return a.at == t.at && a.of == t.of }) {
+		if err != nil || !slices.ContainsFunc(again, func(a target) bool { return a.at == t.at && slices.Equal(a.bytes, t.bytes) }) {
 			return errChanged
 		}
-		length := map[string]uint64{kindUUID: uuidCache, kindInt: intCache}[t.kind]
-		for _, variable := range t.arrays {
-			at := p.typedArray(variable, length)
-			if old, err := p.read(at, int(length)); at == 0 || err != nil || !random(old) {
-				continue // not used yet, or no longer the module's
-			}
-			if err := write(at, fresh(int(length))); err != nil {
+		if !t.live || len(t.bytes) == 0 {
+			return write(t.at, binary.LittleEndian.AppendUint64(nil, t.spent))
+		}
+		// A thread may have the variable in hand, so that writing it is lost or worse.
+		// New bytes are right at any moment. But where nothing says that a thread is
+		// there it may have ended, and the bytes be someone else's.
+		for _, cache := range t.bytes {
+			if err := write(cache.from, fresh(int(cache.to-cache.from))); err != nil {
 				return err
 			}
 		}
-		return write(t.at, binary.LittleEndian.AppendUint64(nil, t.spent))
+		return nil
 	case kindV8:
 		if form, making := p.provesV8(t); form != t.form || making {
 			return errChanged

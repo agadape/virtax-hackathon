@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"math"
+	"slices"
 	"time"
 )
 
@@ -13,7 +14,6 @@ const (
 	inlineNames = 75 // from so many variables on, their names are in a hash table
 	intCache    = 6 * 1024
 	uuidBatch   = 128
-	uuidCache   = 16 * uuidBatch
 )
 
 // isSmi is whether a word is a small integer from 0 to most; its value is in the upper half.
@@ -38,14 +38,14 @@ func (p *process) text(object uint64) string {
 }
 
 // variables finds the context that the variable at `at` is in, if `name` is its
-// name there, and answers where each variable of it is. A context is a map, a
-// length, a description of the scope, the context around it, for some scopes an
-// extension, then the variables. The description has their names.
-func (p *process) variables(at uint64, name string) map[string]uint64 {
+// name there, and answers where it and each variable of it is. A context is a
+// map, a length, a description of the scope, the context around it, for some
+// scopes an extension, then the variables. The description has their names.
+func (p *process) variables(at uint64, name string) (context uint64, found map[string]uint64) {
 	from := max(at&^(v8Page-1), at-min(at, 512*8))
 	before, err := p.words(from, int(at-from)/8)
 	if err != nil {
-		return nil
+		return
 	}
 	for i := len(before) - 4; i >= 0; i-- {
 		w, head := before[i:], from+uint64(i)*8
@@ -58,14 +58,14 @@ func (p *process) variables(at uint64, name string) map[string]uint64 {
 			if object := names[slot-first]; object == 0 || p.text(object) != name {
 				continue
 			}
-			found := map[string]uint64{}
+			found = map[string]uint64{}
 			for index, object := range names {
 				found[p.text(object)] = head + (2+first+index)*8
 			}
-			return found
+			return head, found
 		}
 	}
-	return nil
+	return
 }
 
 // names are the names' places in the description of a scope whose context has
@@ -163,7 +163,7 @@ func (p *process) isTrue(variable uint64) bool {
 // nodeCaches finds both from the variable that holds the first cache, which is
 // there as soon as the module is.
 func (p *process) nodeCaches(at uint64) ([]target, error) {
-	v := p.variables(at, "randomCache")
+	context, v := p.variables(at, "randomCache")
 	if v == nil {
 		return nil, nil
 	}
@@ -174,39 +174,40 @@ func (p *process) nodeCaches(at uint64) ([]target, error) {
 		}
 		return w[0]
 	}
-	ints := target{kind: kindInt, pid: p.pid, at: v["randomCacheOffset"], of: p.typedArray(at, intCache), state: at, spent: smi(intCache)}
+	ints := target{kind: kindInt, pid: p.pid, at: v["randomCacheOffset"], of: p.typedArray(at, intCache), state: at, spent: smi(intCache), context: context + 1, filling: v["asyncCacheFillInProgress"]}
 	if ints.of == 0 {
 		return nil, nil // the module of a thread that has ended, whose bytes are gone
 	}
-	uuids := target{kind: kindUUID, pid: p.pid, at: v["uuidBatch"], of: ints.of, state: at, spent: 0}
-	filling := value("asyncCacheFillInProgress")
-	if !isSmi(value("randomCacheOffset"), intCache) || !isTagged(filling) || value("kBatchSize") != smi(uuidBatch) || !isSmi(value("uuidBatch"), uuidBatch-1) {
+	uuids := target{kind: kindUUID, pid: p.pid, at: v["uuidBatch"], of: ints.of, state: at, spent: 0, context: ints.context}
+	filling, batch := value("asyncCacheFillInProgress"), value("uuidBatch")
+	if !isSmi(value("randomCacheOffset"), intCache) || !isTagged(filling) || value("kBatchSize") != smi(uuidBatch) || !isSmi(batch, uuidBatch-1) {
 		return []target{ints}, errors.New("Node's crypto module is not as the agent knows it")
 	}
-	// The variables are not enough when a thread was stopped between reading and
-	// writing one, or when new bytes are ready and nobody took note of it yet.
-	if p.busy || p.isTrue(v["asyncCacheFillInProgress"]) {
-		ints.arrays = append(ints.arrays, at)
-		if second := v["asyncRandomCache"]; second != 0 { // since Node 26
-			ints.arrays = append(ints.arrays, second)
+	for _, name := range []string{"randomCache", "asyncRandomCache"} { // the second since Node 26
+		if from := p.typedArray(v[name], intCache); p.isRandom(from, intCache) {
+			ints.bytes = append(ints.bytes, span{from, from + intCache})
 		}
-		uuids.arrays = append(uuids.arrays, v["uuidData"])
+	}
+	// The last UUID may still be in the making, and one of version 7 has the time in
+	// its first six bytes.
+	if from := p.typedArray(v["uuidData"], 16*uuidBatch); p.isRandom(from, 16*uuidBatch) {
+		last := from + 16*(batch>>32)
+		uuids.bytes = []span{{from, last}, {last + 6, from + 16*uuidBatch}}
 	}
 	return []target{ints, uuids}, nil
 }
 
-// random is whether bytes are without any order: in other data some values are
-// much more common than others.
-func random(b []byte) bool {
-	var count [256]float64
-	for _, v := range b {
-		count[v]++
+// isRandom is whether the bytes there look random, as those of a cache do once it
+// is filled. Where a thread has ended they may be anything else by now.
+func (p *process) isRandom(at, length uint64) bool {
+	w, err := p.words(at, int(length/8))
+	var times [256]int
+	for i := 1; i < len(w); i += 2 { // a UUID of version 7 has the time in the word before
+		for j := range 8 {
+			times[byte(w[i]>>(8*j))]++
+		}
 	}
-	expected, chi := float64(len(b))/256, 0.0
-	for _, n := range count {
-		chi += (n - expected) * (n - expected) / expected
-	}
-	return chi < 255+6*math.Sqrt(2*255)
+	return err == nil && slices.Max(times[:]) <= 16+len(w)/16 && !slices.ContainsFunc(w, p.writable.has)
 }
 
 // isDoubles is whether this is the length and the content of a FixedDoubleArray
@@ -241,13 +242,15 @@ func (p *process) provesV8(t target) (f form, making bool) {
 // the pages: a page names its heap, a part of the isolate, and as far from every
 // heap is its isolate's pointer to the generator. An isolate that has ended leaves
 // its pages, and where it was may be anything by now. So only what the numbers
-// prove is taken for a generator. It answers also whether that leaves no doubt.
-func (p *process) isolateGenerators(pages map[uint64]bool) (found []target, sure bool) {
-	heaps := map[[3]uint64]bool{}
+// prove is taken for a generator. It answers also which pages are of isolates
+// that have ended, and whether all that leaves no doubt.
+func (p *process) isolateGenerators(pages map[uint64]bool) (found []target, ended map[uint64]bool, sure bool) {
+	heaps := map[[3]uint64][]uint64{}
 	for page := range pages {
 		head, _ := p.words(page, 4)
 		about, _ := p.words(head[1], 9)
-		heaps[[3]uint64{head[2], head[3], about[8]}] = true // in Node 20, in 22, and since 24
+		heap := [3]uint64{head[2], head[3], about[8]} // in Node 20, in 22, and since 24
+		heaps[heap] = append(heaps[heap], page)
 	}
 	which, distance, give := -1, uint64(0), time.Now().Add(300*time.Millisecond)
 	for _, old := range []bool{false, true} { // that they are old takes 20 ms or so to prove
@@ -270,24 +273,26 @@ func (p *process) isolateGenerators(pages map[uint64]bool) (found []target, sure
 		}
 	}
 	if which < 0 {
-		return nil, false
+		return nil, nil, false
 	}
-	sure = true
-	known := map[uint64]bool{0: true}
-	for heap := range heaps {
+	ended, sure = map[uint64]bool{}, true
+	is := map[uint64]bool{0: false} // whether there is a generator, by where
+	for heap, pages := range heaps {
 		place := heap[which] + distance
-		held, err := p.words(place, 1)
-		if err != nil || known[held[0]] || !p.pointer(held[0]) {
-			continue
+		held, _ := p.words(place, 1) // 0 where nothing can be read
+		at := held[0]
+		if _, known := is[at]; !known {
+			w, err := p.words(at, 3)
+			is[at] = err == nil && p.pointer(at) && seeds(w, true)
+			switch {
+			case is[at]:
+				found = append(found, target{kind: kindSeed, pid: p.pid, at: at, of: at, state: place, was: w})
+			case err == nil && p.pointer(at) && maySeed(w): // else the isolate has ended, and this is something else
+				sure = false
+			}
 		}
-		known[held[0]] = true
-		w, err := p.words(held[0], 3)
-		switch {
-		case err != nil || !maySeed(w): // the isolate has ended, and this is something else
-		case seeds(w, true):
-			found = append(found, target{kind: kindSeed, pid: p.pid, at: held[0], of: held[0], state: place, was: w})
-		default:
-			sure = false
+		for _, page := range pages {
+			ended[page] = !is[at]
 		}
 	}
 	return

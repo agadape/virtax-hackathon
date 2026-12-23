@@ -17,26 +17,36 @@ import (
 
 type span struct{ from, to uint64 }
 
+func (s span) has(a uint64) bool { return s.from <= a && a < s.to }
+
 type spans []span // in order
 
-func (s spans) has(a uint64) bool {
+// of is the one that an address is in.
+func (s spans) of(a uint64) (span, bool) {
 	i := sort.Search(len(s), func(i int) bool { return s[i].to > a })
-	return i < len(s) && a >= s[i].from
+	if i == len(s) || a < s[i].from {
+		return span{}, false
+	}
+	return s[i], true
 }
+
+func (s spans) has(a uint64) bool { _, ok := s.of(a); return ok }
 
 type process struct {
 	pid        int
 	inside     uint32 // the pid the program itself sees
 	mem        *os.File
 	exe        string
-	files      []string
-	writable   spans // private and writable: where generators live
-	code       spans // executable and from a file, never made while running
+	writable   spans    // private and writable: where generators live
+	code       spans    // executable and from a file, never made while running
+	files      []string // which file each part of the code is from
+	offsets    []uint64 // and where it begins there
+	made       spans    // executable and made while running
+	keys       spans    // code: OpenSSL's function that makes keys
 	doubts     []error
-	busy       bool     // one of its threads was stopped while it computed
 	javascript bool     // it has V8's Math.random
 	unseeded   bool     // what seeds that in every isolate was not found for sure
-	making     bool     // it was stopped while V8 made numbers
+	making     string   // what it was making when it was stopped
 	unread     []string // files it runs code from that cannot be read
 }
 
@@ -75,6 +85,10 @@ func open(pid int) (*process, error) {
 		case f[1][2] == 'x' && len(f) > 5 && f[5][0] == '/':
 			p.code = append(p.code, span{from, to})
 			p.files = append(p.files, f[5])
+			offset, _ := strconv.ParseUint(f[2], 16, 64)
+			p.offsets = append(p.offsets, offset)
+		case f[1][2] == 'x':
+			p.made = append(p.made, span{from, to})
 		}
 	}
 	status, _ := os.ReadFile(dir + "/status")

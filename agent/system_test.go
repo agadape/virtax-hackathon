@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestMakersIn(t *testing.T) {
 	for text, want := range map[string]maker{
@@ -22,5 +26,22 @@ func TestMakersIn(t *testing.T) {
 	}
 	if found := makersIn([]byte("OpenSSL is not here, nor LibreSSL ")); len(found) != 0 {
 		t.Error(found)
+	}
+}
+
+func TestFunction(t *testing.T) {
+	files, _ := filepath.Glob("/usr/lib/*/libcrypto.so.3")
+	if len(files) == 0 {
+		t.Skip("there is no OpenSSL here")
+	}
+	whole, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if at := function(whole, "EVP_PKEY_generate"); at.to < at.from+100 || at.to > uint64(len(whole)) {
+		t.Error("the function that makes keys was not found: ", at)
+	}
+	if function(whole, "nothing") != (span{}) || function([]byte("no program"), "nothing") != (span{}) {
+		t.Error("found what is not there")
 	}
 }

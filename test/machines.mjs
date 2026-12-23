@@ -7,7 +7,7 @@ import { capture, fork, report, start } from "../cli/guard.js";
 
 const client = await connect();
 const network = await client.network.get(process.env.NET);
-const nodeApp = readFileSync(new URL("app.js", import.meta.url), "utf8"), pyApp = readFileSync(new URL("app.py", import.meta.url), "utf8");
+const [nodeApp, keysApp, pyApp] = ["app.js", "keys.js", "app.py"].map((name) => readFileSync(new URL(name, import.meta.url), "utf8"));
 // The machine outlives the program, so that a program that died can be asked why.
 const keep = (run) => ["sh", "-c", `${run} 2>/tmp/errors; echo "ended with $?" >>/tmp/errors; sleep 9999`];
 const from = (image) => (image.includes("/") ? image : `docker.io/library/${image}`);
@@ -21,6 +21,7 @@ const cases = [
   { name: "node26", ...node("node:26-alpine") },
   { name: "node26 late", ...node("node:26-alpine", LATE) },
   { name: "node26 busy", ...node("node:26-alpine", { BUSY: "1" }), states: ["protected", "partial"] },
+  { name: "node26 keys", ...node("node:26-alpine", { SRC: keysApp }) },
   { name: "node26 debian", ...node("node:26-slim") },
   { name: "node26 1GiB", ...node("node:26-alpine", { BIG: String(1 << 30) }), memory: GiB(3) },
   { name: "node26 unattended", ...node("node:26-alpine"), unattended: true },
@@ -32,6 +33,7 @@ const cases = [
   { name: "node22 late", ...node("node:22-alpine", LATE) },
   { name: "node20", ...node("node:20-alpine") },
   { name: "node20 late", ...node("node:20-alpine", LATE) },
+  { name: "node20 keys", ...node("node:20-alpine", { SRC: keysApp }) },
   { name: "python3.15", ...python("python:3.15-slim") },
   { name: "python3.14", ...python("python:3.14-alpine") },
   { name: "python3.14 late", ...python("python:3.14-alpine", LATE) },
@@ -43,6 +45,7 @@ const cases = [
 const devices = () => [client.machine.device.net({ name: "eth0", network })];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const run = async (m, ...command) => Buffer.from((await client.machine.exec(m, command)).output).toString();
+const common = (a, b) => { while (b) [a, b] = [b, a % b]; return a; }; // the greatest divisor of both
 const lines = async (m) => (await run(m, "sh", "-c", "cat /tmp/ticks 2>/dev/null")).split("\n").slice(0, -1);
 
 async function test(t, say, made) {
@@ -107,6 +110,12 @@ async function test(t, say, made) {
   const all = Object.entries(kinds), total = (of, from = all) => from.reduce((n, [, k]) => n + k[of], 0);
   say(`${total("values")} values from ${all.length} generators after the snapshot, ${total("copied")} copied; ${caught} being made at it left out; new lines per machine ${runs.map((r) => r.length - before.length)}`);
   if (total("copied")) say("copied from", all.filter(([, k]) => k.copied).map(([l, k]) => `${l}=${k.copied}/${k.values}`).join(" "));
+  // Two keys that differ may still have a prime in common, and then both are broken.
+  const keys = runs.map((r) => r.slice(before.length).map((l) => l.split(" ")).filter(([l]) => l.endsWith(".rsaKey")).map(([, v]) => BigInt(`0x${v}`)));
+  const pairs = keys.flatMap((mine, i) => keys.slice(i + 1).flatMap((others) => mine.flatMap((a) => others.filter((b) => a !== b).map((b) => [a, b]))));
+  const broken = pairs.filter(([a, b]) => common(a, b) !== 1n).length;
+  if (pairs.length) say(`${pairs.length} pairs of RSA keys, ${broken} with a prime in common`);
+  if (broken) problems.push(`${broken} pairs of RSA keys break each other`);
   const kept = all.filter(([, k]) => t.kept?.includes(k.kind)), others = all.filter(([, k]) => !t.kept?.includes(k.kind));
   if ((total("copied", others) > 0) !== states.includes("copied")) problems.push(`${total("copied", others)} copied values`);
   if (t.kept && !total("copied", kept)) problems.push("what was to be kept was not");

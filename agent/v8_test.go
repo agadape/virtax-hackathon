@@ -85,10 +85,11 @@ func TestVariables(t *testing.T) {
 				first := putContext(put, names, extension, positions)
 				for i, name := range names {
 					at := first + uint64(i)*8
-					if found := p.variables(at, name); len(found) != n || found[name] != at || found[names[n-1]] != first+uint64(n-1)*8 {
+					context, found := p.variables(at, name)
+					if len(found) != n || found[name] != at || found[names[n-1]] != first+uint64(n-1)*8 || !p.holds(context+1, at) {
 						t.Fatal(n, extension, positions, name, len(found))
 					}
-					if p.variables(at, "another") != nil {
+					if _, found := p.variables(at, "another"); found != nil {
 						t.Fatal("found by a wrong name")
 					}
 				}
@@ -100,7 +101,7 @@ func TestVariables(t *testing.T) {
 func TestNodeCaches(t *testing.T) {
 	names := []string{"primordials", "randomCache", "randomCacheOffset", "asyncRandomCache", "asyncCacheFillInProgress", "asyncCachePendingTasks", "kBatchSize", "uuidData", "uuidNotBuffered", "uuidBatch"}
 	const ints, second, uuids, yes, no = 1<<20 + 4096, 1<<20 + 16384, 1<<20 + 32768, 1<<20 + 65536, 1<<20 + 65600
-	for i, how := range []string{"at rest", "busy", "filling"} {
+	for i, how := range []string{"Node 20", "Node 24", "Node 26"} {
 		p, put := memory(t)
 		array := func(at, bytes, length uint64) uint64 {
 			put(at, [][]uint64{
@@ -110,17 +111,12 @@ func TestNodeCaches(t *testing.T) {
 			}[i]...)
 			return at + 1
 		}
-		old := func(at uint64, n int) []byte { b := fresh(n); p.mem.WriteAt(b, int64(at)); return b }
-		oldInts, oldSecond, oldUUIDs := old(ints, intCache), old(second, intCache), old(uuids, uuidCache)
 		put(yes, aMap, math.Float64bits(1), aMap, smi(1))
 		put(no, aMap, 0, aMap, 0)
-		filling := uint64(no + 1)
-		p.busy = how == "busy"
-		if how == "filling" {
-			filling = yes + 1
-		}
+		p.mem.WriteAt(fresh(intCache), ints) // and nothing in the second
+		p.mem.WriteAt(fresh(16*uuidBatch), uuids)
 		first := putContext(put, names, false, 2)
-		put(first, aMap, array(3<<20+65536, ints, intCache), smi(600), array(3<<20+65664, second, intCache), filling, aMap, smi(128), array(3<<20+65792, uuids, uuidCache), aMap, smi(7))
+		put(first, aMap, array(3<<20+65536, ints, intCache), smi(600), array(3<<20+65664, second, intCache), no+1, aMap, smi(128), array(3<<20+65792, uuids, 16*uuidBatch), aMap, smi(7))
 		found, err := p.nodeCaches(first + 8)
 		if err != nil || len(found) != 2 || found[0].at != first+16 || found[1].at != first+72 {
 			t.Fatal(how, found, err)
@@ -134,25 +130,51 @@ func TestNodeCaches(t *testing.T) {
 		if w[2] != smi(intCache) || w[9] != 0 {
 			t.Errorf("%s: the caches are not said to be used up: %x", how, w)
 		}
-		same := func(at uint64, was []byte) bool { b, _ := p.read(at, len(was)); return bytes.Equal(b, was) }
-		if same(ints, oldInts) != (how == "at rest") || same(second, oldSecond) != (how == "at rest") || same(uuids, oldUUIDs) != (how == "at rest") {
-			t.Errorf("%s: the bytes changed, or did not", how)
+		// Under a thread that is using them the variables stay and the bytes change, but
+		// for the time that the last UUID begins with when it is of version 7.
+		put(first+16, smi(600))
+		put(first+72, smi(7))
+		oldInts, _ := p.words(ints, intCache/8)
+		oldUUIDs, _ := p.words(uuids, 2*uuidBatch)
+		for _, target := range found {
+			target.live = true
+			if err := p.repair(target); err != nil {
+				t.Fatal(how, err)
+			}
+		}
+		if w, _ := p.words(first, 10); w[2] != smi(600) || w[9] != smi(7) {
+			t.Errorf("%s: the variables changed under a thread: %x", how, w)
+		}
+		newInts, _ := p.words(ints, intCache/8)
+		newUUIDs, _ := p.words(uuids, 2*uuidBatch)
+		if newUUIDs[14]<<16 != oldUUIDs[14]<<16 {
+			t.Error(how, "the time in the last UUID changed")
+		}
+		for i, old := range append(oldInts, oldUUIDs...) {
+			if old == append(newInts, newUUIDs...)[i] {
+				t.Fatal(how, "a value is the old one", i)
+			}
+		}
+		// What is not random is not written, for it may be someone else's.
+		for i, c := range []struct {
+			at     int64
+			bytes  []byte
+			caches int
+		}{
+			{second, nil, 1},
+			{second, fresh(intCache), 2},
+			{ints, bytes.Repeat([]byte("someone else's "), 200), 1},
+			{second + 800, binary.LittleEndian.AppendUint64(nil, 1<<20+64), 0},
+		} {
+			p.mem.WriteAt(c.bytes, c.at)
+			if found, err := p.nodeCaches(first + 8); err != nil || len(found[0].bytes) != c.caches {
+				t.Error(how, i, found, err)
+			}
 		}
 		put(first+48, smi(64)) // another kBatchSize
 		if _, err := p.nodeCaches(first + 8); err == nil {
 			t.Error("a module that is not as it was is taken for it")
 		}
-	}
-}
-
-func TestRandom(t *testing.T) {
-	for range 1000 {
-		if !random(fresh(uuidCache)) || !random(fresh(intCache)) {
-			t.Fatal("random bytes are not taken for random")
-		}
-	}
-	if random(make([]byte, uuidCache)) || random(append(fresh(intCache-256), make([]byte, 256)...)) || random(bytes.Repeat([]byte("some words of a program. "), 300)[:intCache]) {
-		t.Fatal("other data is taken for random")
 	}
 }
 
@@ -182,9 +204,14 @@ func TestIsolateGenerators(t *testing.T) {
 		isolate(1, old)
 		isolate(2, 0)     // it has ended
 		isolate(3, other) // it has ended, and its memory has a new use
-		found, sure := p.isolateGenerators(pages)
+		found, ended, sure := p.isolateGenerators(pages)
 		if len(found) != 2 || !sure || found[0].at+found[1].at != young+old {
 			t.Fatal(where, found, sure)
+		}
+		for i, has := range []bool{false, false, true, true} {
+			if ended[1<<20+uint64(i)*v8Page] != has {
+				t.Fatal(where, "of which isolates have ended", i, ended)
+			}
 		}
 		for _, target := range found {
 			if err := p.repair(target); err != nil {
@@ -198,7 +225,7 @@ func TestIsolateGenerators(t *testing.T) {
 			}
 		}
 		put(other, 1<<60, 1<<61, 1<<62) // it may be a generator, and nothing proves it
-		if found, sure = p.isolateGenerators(pages); len(found) != 2 || sure {
+		if found, _, sure = p.isolateGenerators(pages); len(found) != 2 || sure {
 			t.Fatal(where, found, sure)
 		}
 	}

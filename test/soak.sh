@@ -16,7 +16,7 @@ sleep 1
 errors=$(docker exec app cat /tmp/errors)
 [ -n "$errors" ] && echo "SOAK the program: $errors"
 if docker exec app sh -c 'ls /tmp/core.* && apk add -q gdb musl-dbg' 2>/dev/null; then # where it died
-  docker exec app sh -c 'for c in /tmp/core.*; do gdb -batch -ex "x/6i \$pc-12" -ex "info registers" -ex "bt 30" $(which node python) $c 2>&1; done' |
+  docker exec app sh -c 'for c in /tmp/core.*; do gdb -batch -ex "x/6i \$pc-12" -ex "info registers" -ex "bt 30" $(which node || which python) $c 2>&1; done' |
     grep -vE '^\[New LWP|^warning|^$' | cut -c1-260 | sed 's/^/CORE /'
 fi
 docker exec app cat /tmp/ticks | awk '

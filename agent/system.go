@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"debug/elf"
 	"errors"
 	"fmt"
 	"os"
@@ -59,65 +60,34 @@ func freeze(deadline time.Time) ([]int, error) {
 	if err := os.WriteFile(group+"/cgroup.freeze", []byte("1"), 0); err != nil {
 		return nil, err
 	}
-	var inside []int
-	for time.Now().Before(deadline) {
-		moved := 0
+	var moved []int // one that has ended, and waits for its parent, is never inside
+	for ; time.Now().Before(deadline); time.Sleep(200 * time.Microsecond) {
+		still := frozen()
+		members, err := os.ReadFile(group + "/cgroup.procs")
+		if err != nil {
+			return nil, err
+		}
+		var inside []int
+		for _, member := range strings.Fields(string(members)) {
+			pid, _ := strconv.Atoi(member)
+			inside = append(inside, pid)
+		}
+		all := true
 		for _, pid := range applicationPids() {
-			if slices.Contains(inside, pid) {
+			if slices.Contains(inside, pid) || slices.Contains(moved, pid) {
 				continue
 			}
 			err := os.WriteFile(group+"/cgroup.procs", []byte(strconv.Itoa(pid)), 0)
 			if err != nil && !errors.Is(err, syscall.ESRCH) {
 				return nil, fmt.Errorf("moving process %d: %w", pid, err)
 			}
-			if err == nil {
-				inside = append(inside, pid)
-				moved++
-			}
+			moved, all = append(moved, pid), false
 		}
-		if moved == 0 && (len(inside) == 0 || frozen()) {
+		if all && (still || len(inside) == 0) {
 			return inside, nil
 		}
-		time.Sleep(200 * time.Microsecond)
 	}
 	return nil, errors.New("it did not come to rest in time")
-}
-
-// computing counts each process's threads that were stopped while they computed,
-// or while they took random bytes from the kernel, not while they waited for
-// something else. One of them may be in the middle of making numbers.
-func computing(pids []int) map[int]int {
-	n := map[int]int{}
-	getrandom := map[string]string{"amd64": "318", "arm64": "278"}[runtime.GOARCH]
-	for _, pid := range pids {
-		threads, _ := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/syscall", pid))
-		for _, thread := range threads {
-			// The system call it is in, or -1 and where its stack and its code are:
-			// nowhere, for one that has ended.
-			b, err := os.ReadFile(thread)
-			if f := strings.Fields(string(b)); err == nil && len(f) > 0 &&
-				(f[0] == "running" || f[0] == getrandom || f[0] == "-1" && f[len(f)-1] != "0x0") {
-				n[pid]++
-			}
-		}
-	}
-	return n
-}
-
-// settle freezes the application, and tries again for a while when that stopped
-// a thread in the middle of its work. Most programs soon wait for something.
-func settle(deadline time.Time) (pids []int, busy map[int]int, err error) {
-	for give := time.Now().Add(settleBudget); ; time.Sleep(time.Millisecond) {
-		if pids, err = freeze(deadline); err != nil {
-			return
-		}
-		if busy = computing(pids); len(busy) == 0 || time.Now().After(give) {
-			return
-		}
-		if err = thaw(); err != nil {
-			return
-		}
-	}
 }
 
 // kernelLog calls visit with the sequence number and text of each message of
@@ -289,9 +259,15 @@ var makersNamed = []struct {
 // quiet are programs that make no random numbers for anyone.
 var quiet = regexp.MustCompile(`/(busybox|dash|bash|sh|sleep|cat|tail|tee|tini(-static)?|dumb-init|docker-init|catatonit|gosu|su-exec)$`)
 
+// library is what the agent knows of a file.
+type library struct {
+	makers []maker
+	keys   span // where OpenSSL's function is that makes keys
+}
+
 // makers are all in the files the process runs code from.
 func (g *guard) makers(p *process) (all []maker) {
-	for _, file := range p.files {
+	for i, file := range p.files {
 		for _, n := range makersNamed {
 			if n.file.MatchString(file) {
 				all = append(all, n.maker)
@@ -308,7 +284,7 @@ func (g *guard) makers(p *process) (all []maker) {
 		found, known := g.libraries[key]
 		g.libraryMu.Unlock()
 		if !known {
-			if found, err = readMakers(path, info.Size()); err != nil {
+			if found, err = readLibrary(path, info.Size()); err != nil {
 				p.unread = append(p.unread, file)
 				continue
 			}
@@ -316,23 +292,44 @@ func (g *guard) makers(p *process) (all []maker) {
 			g.libraries[key] = found
 			g.libraryMu.Unlock()
 		}
-		all = append(all, found...)
+		all = append(all, found.makers...)
+		if at, from := p.code[i], p.offsets[i]; from <= found.keys.from && found.keys.to <= from+at.to-at.from {
+			p.keys = append(p.keys, span{found.keys.from - from + at.from, found.keys.to - from + at.from})
+		}
 	}
 	return
 }
 
-func readMakers(path string, size int64) ([]maker, error) {
+func readLibrary(path string, size int64) (l library, err error) {
 	f, err := os.Open(path)
 	if err != nil || size == 0 {
-		return nil, err
+		return l, err
 	}
 	defer f.Close()
 	whole, err := syscall.Mmap(int(f.Fd()), 0, int(size), syscall.PROT_READ, syscall.MAP_PRIVATE)
 	if err != nil {
-		return nil, err
+		return l, err
 	}
 	defer syscall.Munmap(whole)
-	return makersIn(whole), nil
+	return library{makersIn(whole), function(whole, "EVP_PKEY_generate")}, nil
+}
+
+// function is where in a file one of its functions is that others may call.
+func function(whole []byte, name string) span {
+	f, err := elf.NewFile(bytes.NewReader(whole))
+	if err != nil {
+		return span{}
+	}
+	symbols, _ := f.DynamicSymbols()
+	for _, s := range symbols {
+		for _, part := range f.Progs {
+			if s.Name == name && part.Type == elf.PT_LOAD && part.Vaddr <= s.Value && s.Value < part.Vaddr+part.Filesz {
+				from := s.Value - part.Vaddr + part.Off
+				return span{from, from + s.Size}
+			}
+		}
+	}
+	return span{}
 }
 
 // learnMakers reads the application's files ahead, so that a capture need not wait for it.

@@ -13,7 +13,6 @@ import (
 const (
 	hookBudget   = 4 * time.Second // init waits 5 s for a hook, then goes on without its answer
 	reseedBudget = 3 * time.Second
-	settleBudget = 300 * time.Millisecond
 	// A machine that was captured without the host tool is let go after this:
 	// long after the snapshot, which virtax takes as soon as the hook answers.
 	unattended = 15 * time.Second
@@ -37,6 +36,7 @@ type report struct {
 	Kept      map[string]int `json:"kept,omitempty"`
 	Libraries []string       `json:"libraries,omitempty"`
 	Processes int            `json:"processes"`
+	Looks     int            `json:"looks"` // how often it was stopped to find a good moment
 	ScannedMB int            `json:"scannedMB"`
 	FreezeMs  float64        `json:"freezeMs"`
 	ScanMs    float64        `json:"scanMs"`
@@ -55,7 +55,7 @@ type guard struct {
 	forked bool // this memory was copied since it was held
 
 	libraryMu sync.Mutex
-	libraries map[string][]maker // by file
+	libraries map[string]library // by file
 }
 
 func ms(since time.Time) float64 { return float64(time.Since(since).Microseconds()) / 1000 }
@@ -98,16 +98,46 @@ func (g *guard) beforeCapture() {
 	g.hold(time.Now().Add(hookBudget))
 }
 
-// hold stops the application where all of its generators can be found. When it
-// came at a bad moment it tries another, as long as there is time.
+// hold stops the application where all of its generators can be found and none
+// is in use. When it came at a bad moment it lets it go on to another, as long as
+// there is time for that.
 func (g *guard) hold(deadline time.Time) {
-	for {
+	for looks := 1; ; looks++ {
 		start := time.Now()
-		if again := g.look(deadline); !again || time.Now().Add(time.Since(start)).After(deadline) || thaw() != nil {
+		again := g.look(deadline)
+		g.report.Looks = looks
+		last := deadline.Add(-2 * time.Since(start))
+		if !again || time.Now().After(last) {
 			return
 		}
-		time.Sleep(time.Millisecond)
+		// What was found now serves to know a better moment. There it must all be
+		// found again, for the application went on.
+		for held := g.byProcess(); again && time.Now().Before(last); looks++ {
+			if thaw() != nil {
+				return
+			}
+			time.Sleep(500 * time.Microsecond)
+			if _, err := freeze(deadline); err != nil {
+				break
+			}
+			again = false
+			for pid, targets := range held {
+				if p, err := open(pid); err == nil {
+					again = p.inUse(targets) != "" || p.making != "" || again
+					p.mem.Close()
+				}
+			}
+		}
 	}
+}
+
+// byProcess is all that was found, by process.
+func (g *guard) byProcess() map[int][]target {
+	all := map[int][]target{}
+	for _, t := range g.held {
+		all[t.pid] = append(all[t.pid], t)
+	}
+	return all
 }
 
 // look freezes the application and finds its generators. It answers whether it
@@ -121,7 +151,7 @@ func (g *guard) look(deadline time.Time) (again bool) {
 	}
 	g.mark = mark
 	start := time.Now()
-	pids, busy, err := settle(deadline)
+	pids, err := freeze(deadline)
 	g.report.FreezeMs, g.report.Processes = ms(start), len(pids)
 	if err != nil {
 		g.refuse("the application cannot be frozen: %v", err)
@@ -137,12 +167,9 @@ func (g *guard) look(deadline time.Time) (again bool) {
 			g.refuse("process %d cannot be read: %v", pid, err)
 			continue
 		}
-		if n := busy[pid]; n > 0 {
-			p.busy = true
-			g.warn("process %d: %d threads never stopped computing, and a number that one was making may be in every copy", pid, n)
-		}
 		knows, sure := g.judge(p)
 		targets, read, err := p.scan(deadline)
+		use := p.inUse(targets)
 		p.mem.Close()
 		if err != nil {
 			g.refuse("process %d was not read whole: %v", pid, err)
@@ -150,9 +177,12 @@ func (g *guard) look(deadline time.Time) (again bool) {
 		for _, doubt := range p.doubts {
 			g.refuse("process %d: %v", pid, doubt)
 		}
-		if p.making {
+		if p.making != "" { // it was not found, for it is not as it should be
 			again = true
-			g.refuse("process %d was stopped while Math.random made its next numbers", pid)
+			g.refuse("process %d: %s whenever it was stopped", pid, p.making)
+		} else if use != "" {
+			again = true
+			g.warn("process %d: %s whenever it was stopped, and what that gives may be the same in every copy", pid, use)
 		}
 		g.report.ScannedMB += int(read >> 20)
 		g.held = append(g.held, targets...)
@@ -241,21 +271,17 @@ func (g *guard) afterFork() {
 func (g *guard) repairHeld() {
 	start := time.Now()
 	var kept, repaired []target
-	byProcess := map[int][]target{}
-	for _, t := range g.held {
-		if g.keeps(t.kind) {
-			kept = append(kept, t)
-			continue
-		}
-		byProcess[t.pid] = append(byProcess[t.pid], t)
-	}
-	for pid, targets := range byProcess {
+	for pid, targets := range g.byProcess() {
 		p, err := open(pid)
 		if err != nil {
 			g.refuse("process %d cannot be written: %v", pid, err)
 			continue
 		}
 		for _, t := range targets {
+			if g.keeps(t.kind) {
+				kept = append(kept, t)
+				continue
+			}
 			if err := p.repair(t); err != nil {
 				g.refuse("process %d, %s at %x: %v", pid, t.kind, t.at, err)
 				continue
