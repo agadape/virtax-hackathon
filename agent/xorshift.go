@@ -98,14 +98,14 @@ func seedState(seed uint64) (s0, s1 uint64) {
 	return s0, mix(^s0)
 }
 
-// maySeed is whether three words may be such a generator: the last two are
-// neither pointers nor small numbers.
+// maySeed is whether three words look like such a generator: the last two are
+// neither pointers nor small numbers. One in 2^15 has a small one all the same.
 func maySeed(w []uint64) bool { return w[1]>>48 != 0 && w[2]>>48 != 0 }
 
 // seeds is whether they are one: the state comes after the seed's, in 2^14 steps
-// or, for an old one, in 2^36.
+// or, for an old one, in 2^36. That both of its words are small never happens.
 func seeds(w []uint64, old bool) bool {
-	if !maySeed(w) {
+	if (w[1]|w[2])>>48 == 0 {
 		return false
 	}
 	s0, s1 := seedState(w[0])

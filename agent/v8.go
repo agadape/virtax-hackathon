@@ -290,7 +290,7 @@ func (p *process) isolateGenerators(pages map[uint64]bool) (found []target, ende
 					if !p.pointer(held) || time.Now().After(give) {
 						continue
 					}
-					if w, err := p.words(held, 3); err == nil && seeds(w, old) {
+					if w, err := p.words(held, 3); err == nil && (!old || maySeed(w)) && seeds(w, old) {
 						which, distance = i, uint64(j)*8
 						break
 					}

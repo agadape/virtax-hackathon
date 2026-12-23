@@ -83,6 +83,16 @@ func TestLeap(t *testing.T) {
 	}
 }
 
+// small is a generator of which one word of the state looks like a pointer or a
+// small number.
+func small(which int) []uint64 {
+	for seed := uint64(1); ; seed++ {
+		if w := after(seed, 0, 0); w[1+which]>>48 == 0 {
+			return w
+		}
+	}
+}
+
 func TestSeeds(t *testing.T) {
 	for _, c := range []struct {
 		leaps, steps int
@@ -101,6 +111,11 @@ func TestSeeds(t *testing.T) {
 		}
 		if w[0]++; seeds(w, true) {
 			t.Error("the state of another seed is taken for this one's")
+		}
+	}
+	for i := range 2 {
+		if w := small(i); w[1+i]>>48 != 0 || !seeds(w, false) || !seeds(w, true) {
+			t.Error("a state with a small word is not taken for one", w)
 		}
 	}
 	if seeds([]uint64{1, 0x7F0000001000, 1 << 60}, true) {

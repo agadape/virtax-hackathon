@@ -197,7 +197,7 @@ func TestIsolateGenerators(t *testing.T) {
 			pages[page] = true
 		}
 		const young, old, other = 3 << 20, 3<<20 + 64, 3<<20 + 128
-		put(young, after(3, 0, 100)...)
+		put(young, [][]uint64{after(3, 0, 100), small(0), small(1)}[where]...)
 		put(old, after(4, 1000, 100)...)
 		put(other, 3<<20, aMap, 5)
 		isolate(0, young)
