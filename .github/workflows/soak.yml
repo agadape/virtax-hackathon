@@ -40,6 +40,10 @@ jobs:
           - { image: "node:26-alpine", program: app.js, how: CHURN=1 }
           - { image: "node:26-alpine", program: app.js, how: BUSY=1 }
           - { image: "node:26-slim", program: app.js }
+          - { image: "node:20-alpine", program: app.js, how: HEAP=1024 }
+          - { image: "node:24-alpine", program: app.js, how: HEAP=1024 }
+          - { image: "node:26-alpine", program: app.js, how: HEAP=1024 }
+          - { image: "node:26-alpine", program: app.js, how: BIG=2147483648 }
           - { image: "node:26-alpine", program: plain.js }
           - { image: "node:20-alpine", program: hot.js }
           - { image: "node:22-alpine", program: hot.js }
