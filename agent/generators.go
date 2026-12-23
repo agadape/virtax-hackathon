@@ -70,6 +70,9 @@ func (p *process) scan(deadline time.Time) ([]target, uint64, error) {
 	if err != nil || len(caches)+len(arrays) == 0 {
 		return found, read, err
 	}
+	// V8 leaves old copies of moved variables behind. A copy that is out of date
+	// is no reason for doubt when another, of the same module, leads to the UUIDs.
+	doubts, proven := map[uint64]error{}, map[uint64]bool{}
 	again, err := p.each(deadline, func(b block) {
 		for i := 0; i < b.fresh; i++ {
 			// A context holds, one after another, the index, the state and the store.
@@ -80,8 +83,11 @@ func (p *process) scan(deadline time.Time) ([]target, uint64, error) {
 			if arrays[w[0]-1] && isSmi(w[1], intCache) && w[2]&3 == 1 && w[3]&3 == 1 {
 				found, err := p.nodeCaches(b.at + uint64(i)*8)
 				mu.Lock()
-				if err != nil {
-					p.doubts = append(p.doubts, err)
+				switch {
+				case err != nil:
+					doubts[found[0].at] = err
+				case len(found) == 2:
+					proven[found[0].at] = true
 				}
 				mu.Unlock()
 				for _, t := range found {
@@ -98,6 +104,11 @@ func (p *process) scan(deadline time.Time) ([]target, uint64, error) {
 			}
 		}
 	})
+	for module, doubt := range doubts {
+		if !proven[module] {
+			p.doubts = append(p.doubts, doubt)
+		}
+	}
 	return found, read + again, err
 }
 
