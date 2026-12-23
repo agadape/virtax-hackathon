@@ -1,0 +1,45 @@
+# A copy of a Node 20 program sometimes ends with a silent abort(). Whose is it?
+name: abort
+on:
+  workflow_dispatch:
+    inputs:
+      minutes: { description: "How long", default: "20" }
+  push:
+    paths: ["spikes/abort/**", ".github/workflows/abort.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: abort
+  cancel-in-progress: true
+
+jobs:
+  hunt:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { node: 20-alpine, how: agent }
+          - { node: 20-alpine, how: alone }
+          - { node: 20-alpine, how: frozen }
+          - { node: 24-alpine, how: agent }
+          - { node: 24-alpine, how: alone }
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.how != 'frozen'
+        uses: ./.github/actions/virtax
+      - name: Hunt
+        run: |
+          image=localhost:5000/hunted-node:${{ matrix.node }}
+          docker build -q --build-arg NODE=${{ matrix.node }} -t "$image" spikes/abort
+          docker run --rm --entrypoint cat "$image" /usr/local/bin/node > /tmp/node; file /tmp/node
+          if [ ${{ matrix.how }} = frozen ]; then
+            bash spikes/abort/freeze.sh "$image" ${{ inputs.minutes || 20 }} | tee /tmp/hunt.log
+          else
+            docker push -q "$image"
+            . spikes/lib.sh
+            ln -s ../../cli/node_modules spikes/abort/node_modules
+            node spikes/abort/hunt.mjs "$image" ${{ matrix.how }} ${{ inputs.minutes || 20 }} | tee /tmp/hunt.log
+          fi
+          python3 spikes/abort/names.py /tmp/node < /tmp/hunt.log
