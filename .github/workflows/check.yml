@@ -1,0 +1,44 @@
+# The checker on real machines: which runtimes and libraries give copies of a machine the same values.
+name: check
+on:
+  workflow_dispatch:
+    inputs:
+      only: { description: "Parts of image names, by commas", default: "" }
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        only: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["node:20,node:22", "node:24,node:26-alpine", "node:26-slim,python:3.12", "python:3.14,golang", "bun,libraries"]') }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/virtax
+
+      - name: An image of a server that uses popular libraries
+        if: contains(matrix.only, 'libraries')
+        run: |
+          printf 'FROM node:26-alpine\nWORKDIR /app\nRUN npm install --no-audit --no-fund nanoid uuid socket.io && npm ls\nCOPY libraries.js .\nCMD ["node", "libraries.js"]\n' | docker build --progress plain -t localhost:5000/libraries:1 -f - test
+          docker push -q localhost:5000/libraries:1
+
+      - name: Check
+        timeout-minutes: 20
+        run: |
+          . spikes/lib.sh
+          node test/check.mjs "${{ matrix.only }}"
+
+      - name: Check a program and a question of one's own
+        if: contains(matrix.only, 'node:24')
+        run: |
+          . spikes/lib.sh
+          node cli/forkaudit.js check node:24-alpine --ask 'wget -qO- 127.0.0.1:3000/login' \
+            --command 'node -e "require(\"http\").createServer((_, a) => a.end(\"your session is \" + require(\"crypto\").randomUUID())).listen(3000)"' | tee told
+          grep -E "after is +COPIED +its own" told

@@ -1,19 +1,27 @@
 // What to run in a machine, and what to ask of it.
 import { readFileSync } from "node:fs";
 
-/** Programs that use every generator of a runtime, for its plain image. */
+const at = "http://127.0.0.1:8080", fetched = `'fetch("${at}").then(async (a) => console.log(await a.text()))'`;
+
+/** Programs that use every generator of a runtime, for its plain image, and what in that image can ask them. */
 const runtimes = [
-  { image: /(^|\/)node:/, run: 'node -e "$PROGRAM"', source: "server.js" },
-  { image: /(^|\/)bun:/, run: 'bun -e "$PROGRAM"', source: "server.js" },
-  { image: /(^|\/)python:/, run: 'python -c "$PROGRAM"', source: "server.py" },
-  { image: /(^|\/)golang:/, run: 'cd /tmp && printf %s "$PROGRAM" > main.go && exec go run main.go', source: "server.go" },
+  { image: /(^|\/)node(:|@|$)/, source: "server.js", run: 'exec node -e "$PROGRAM"', ask: `node -e ${fetched}` },
+  { image: /(^|\/)bun(:|@|$)/, source: "server.js", run: 'exec bun -e "$PROGRAM"', ask: `bun -e ${fetched}` },
+  { image: /(^|\/)python(:|@|$)/, source: "server.py", run: 'exec python -c "$PROGRAM"', ask: `python -c 'import urllib.request as u; print(u.urlopen("${at}").read().decode())'` },
+  { image: /(^|\/)golang(:|@|$)/, source: "server.go", run: 'cd /tmp && printf %s "$PROGRAM" > main.go && go build -o server main.go && exec ./server', ask: `wget -qO- ${at} || curl -fsS ${at}` },
 ];
+
+/** An image as registries name it: Docker's short names are those of its Hub. */
+function full(image) {
+  const [first, ...rest] = image.split("/");
+  return rest.length && /[.:]|^localhost$/.test(first) ? image : `docker.io/${rest.length ? "" : "library/"}${image}`;
+}
 
 /** What to run and what to ask for an image: what is given, else a program of ours. */
 export function subject(image, { command, ask } = {}) {
-  if (ask) return { image, ask, ...(command ? { command: ["sh", "-c", command] } : {}) };
+  if (ask) return { image: full(image), ask, ...(command ? { command: ["sh", "-c", command] } : {}) };
   const runtime = runtimes.find((r) => r.image.test(image));
   if (!runtime) throw new Error(`${image}: say with --ask what to ask it, such as 'wget -qO- localhost:3000/login'`);
   const PROGRAM = readFileSync(new URL(`programs/${runtime.source}`, import.meta.url), "utf8");
-  return { image, command: ["sh", "-c", runtime.run], env: { PROGRAM }, ask: "wget -qO- http://127.0.0.1:8080" };
+  return { image: full(image), command: ["sh", "-c", runtime.run], env: { PROGRAM }, ask: runtime.ask };
 }

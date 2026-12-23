@@ -4,6 +4,7 @@ import { connect } from "virtax";
 import { check } from "./check.js";
 import { SERVICE, capture, report } from "./guard.js";
 import { subject } from "./programs.js";
+import { table } from "./table.js";
 
 const usage = `usage: forkaudit check <image>... [--ask <command>] [--command <command>] [--json]
          finds the random values that copies of a machine have in common, with and
@@ -14,24 +15,24 @@ const usage = `usage: forkaudit check <image>... [--ask <command>] [--command <c
        forkaudit report <machine>
          tells what the agent in a machine found and did`;
 
-const words = { own: "its own", copied: "COPIED", shared: "from before the snapshot", refused: "does not run" };
-
 async function checkAll(client, images, options) {
   const guards = await client.guestService.get(SERVICE).then(() => true, () => false);
-  if (!guards && !options.json) console.error(`This cluster has no guest service ${SERVICE}: only what happens without it is shown.`);
+  const say = (line) => console.error(line);
+  if (!guards) say(`This cluster has no guest service ${SERVICE}: only what happens without it is shown.`);
   let fine = true;
-  for (const image of images) {
-    const about = subject(image, options);
-    const alone = await check(client, { ...about, guarded: false });
-    const guarded = guards ? await check(client, { ...about, guarded: true }) : undefined;
-    fine &&= Object.values((guarded ?? alone).values).every((v) => v.verdict === "own") && guarded?.state !== "refused";
-    if (options.json) { console.log(JSON.stringify({ image, alone, guarded })); continue; }
-    const row = (...cells) => console.log(cells.map((c, i) => String(c ?? "").padEnd([28, 26, 0][i])).join("").trimEnd());
-    row(`\n${image}`, " virtax alone", guards ? "with forkaudit" : "");
-    for (const [name, { verdict }] of Object.entries(alone.values)) {
-      row(`  ${name}`, words[verdict], guards && words[guarded.state === "refused" ? "refused" : guarded.values[name]?.verdict]);
-    }
-    for (const said of [...(guarded?.refusals ?? []), ...(guarded?.warnings ?? [])]) console.log(`  ! ${said}`);
+  for (const image of images) try {
+    const about = subject(image, options), one = (guarded) => {
+      say(`${image}: a machine, 3 forks of it and one started afresh, ${guarded ? "with" : "without"} the agent ...`);
+      return check(client, { ...about, guarded });
+    };
+    const found = { image, alone: await one(false), ...(guards ? { guarded: await one(true) } : {}) };
+    const names = Object.keys(found.alone.values), last = (found.guarded ?? found.alone).values;
+    if (!names.length) throw new Error("nothing in its answers looks random");
+    fine &&= names.every((name) => last[name]?.verdict === "own");
+    console.log(options.json ? JSON.stringify(found) : `\n${table(found).join("\n")}\n`);
+  } catch (error) {
+    fine = false;
+    say(`${image} was not checked: ${error.message}`);
   }
   return fine;
 }

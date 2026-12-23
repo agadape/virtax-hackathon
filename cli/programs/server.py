@@ -13,4 +13,4 @@ class Answer(http.server.BaseHTTPRequestHandler):
         body = json.dumps({name: one() for name, one in make.items()}).encode()
         self.send_response(200); self.send_header("content-length", str(len(body))); self.end_headers(); self.wfile.write(body)
     def log_message(self, *_): pass
-http.server.ThreadingHTTPServer(("127.0.0.1", 8080), Answer).serve_forever()
+http.server.HTTPServer(("127.0.0.1", 8080), Answer).serve_forever()

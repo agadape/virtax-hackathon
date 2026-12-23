@@ -1,0 +1,43 @@
+// The checker itself, on real machines: what it must find in each image, with
+// the agent and without it. Runs it as people do.
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { table } from "../cli/table.js";
+
+const node = { copied: ["crypto.randomBytes", "crypto.randomUUID", "crypto.randomInt", "crypto.getRandomValues", "EC private key", "Math.random"] };
+const python = { copied: ["ssl.RAND_bytes", "random.random", "random.Random()"], own: ["secrets.token_hex", "uuid.uuid4"] };
+const cases = [
+  ...["node:20-alpine", "node:22-alpine", "node:24-alpine", "node:26-alpine", "node:26-slim"].map((image) => ({ image, ...node, state: "protected" })),
+  ...["python:3.12-slim", "python:3.14-alpine"].map((image) => ({ image, ...python, state: "protected" })),
+  { image: "golang:1.25-alpine", copied: ["math/rand.New()"], own: ["crypto/rand", "EC private key"], state: "partial", left: ["math/rand", "math/rand/v2", "math/rand.New()"] },
+  { image: "oven/bun:1-alpine", copied: ["Math.random"], state: "refused" },
+  { image: `${process.env.IP}:5000/libraries:1`, ask: `node -e 'fetch("http://127.0.0.1:8080").then(async (a) => console.log(await a.text()))'`, copied: ["nanoid", "uuid v4", "uuid v7", "socket.io session"], state: "protected",
+    left: ["nanoid", "socket.io session"] }, // these keep random bytes of their own, which the agent does not know yet
+];
+
+const cli = fileURLToPath(new URL("../cli/forkaudit.js", import.meta.url));
+const run = (...given) => new Promise((done) => {
+  const child = spawn(process.execPath, [cli, "check", "--json", ...given], { stdio: ["ignore", "pipe", "inherit"] });
+  let said = "";
+  child.stdout.on("data", (some) => (said += some));
+  child.on("close", (code) => done({ code, said }));
+});
+
+const only = process.argv[2]?.split(",").filter(Boolean) ?? [];
+let failed = 0;
+for (const { image, ask, copied, own = [], state, left = [] } of cases.filter((c) => !only.length || only.some((o) => c.image.includes(o)))) {
+  const began = Date.now(), { code, said } = await run(image, ...(ask ? ["--ask", ask] : []));
+  const problems = [], must = (fine, what) => fine || problems.push(what);
+  try {
+    const found = JSON.parse(said), { alone, guarded } = found;
+    console.log(`RESULT\n${table(found).map((line) => `RESULT ${line}`).join("\n")}\nRESULT JSON ${said.trim()}`);
+    for (const name of copied) must(alone.values[name]?.verdict === "copied", `${name} is not found to be copied without the agent`);
+    for (const name of own) must(alone.values[name]?.verdict === "own", `${name} is not found to be its own without the agent`);
+    must(guarded?.state === state, `the agent says ${guarded?.state}, not ${state}`);
+    for (const [name, { verdict }] of Object.entries(guarded?.values ?? {})) must(left.includes(name) ? verdict === "copied" : verdict === "own", `${name} is ${verdict} with the agent`);
+    must(code === (state === "protected" && !left.length ? 0 : 1), `it ended with ${code}`);
+  } catch (error) { problems.push(said ? `${error}` : "it said nothing"); }
+  console.log(`RESULT [${image}] ${problems.length ? `FAIL ${problems.join("; ")}` : "PASS"} in ${Math.round((Date.now() - began) / 1000)} s`);
+  failed += problems.length > 0;
+}
+process.exit(failed ? 1 : 0);

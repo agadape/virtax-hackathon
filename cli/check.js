@@ -3,17 +3,17 @@
 // started afresh, and compares the answers.
 import { GiB } from "virtax";
 import { compare, values } from "./compare.js";
-import { SERVICE, capture, fork, report, start } from "./guard.js";
+import { SERVICE, capture, fork, report, start, within } from "./guard.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Runs the whole comparison on real machines, with the agent in them or without. */
 export async function check(client, { image, command, env = {}, ask, guarded, forks = 3, asks = 5, patience = 120_000 }) {
-  const made = [];
+  const made = [], from = [];
   let point;
   const keep = async (machine) => { made.push(await machine); return machine; };
   const answer = async (machine) => {
-    const { code, output, errors } = await client.machine.exec(machine, ["sh", "-c", ask], { timeout: 10 });
+    const { code, output, errors } = await within(30, `'${ask}'`, client.machine.exec(machine, ["sh", "-c", ask], { timeout: 10 }));
     if (code !== 0) throw new Error(`'${ask}' ended with ${code}: ${Buffer.from(errors)}`);
     return values(Buffer.from(output).toString());
   };
@@ -22,24 +22,31 @@ export async function check(client, { image, command, env = {}, ask, guarded, fo
   };
   const several = async (machine) => { const all = []; for (let i = 0; i < asks; i++) all.push(await answer(machine)); return all; };
   try {
-    const from = await client.image.oci(image), services = guarded ? [{ service: SERVICE, config: {} }] : [];
-    const boot = (name) => keep(start(client, { name, from, env, services, cpus: 2, memory: GiB(2), ...(command ? { command } : {}) }));
-    const [source, afresh] = await Promise.all([boot("source"), boot("afresh")]);
+    const services = guarded ? [{ service: SERVICE, config: {} }] : [];
+    // Each has a disk of its own. They are made one after the other: two made of one
+    // image at the same time can spoil it in virtax, and then no machine starts from it.
+    while (from.length < 2) from.push(await within(300, "to make a disk of the image", client.image.oci(image)));
+    const boot = (name, i) => keep(within(120, "to start a machine", start(client, { name, from: from[i], env, services, cpus: 2, memory: GiB(2), ...(command ? { command } : {}) })));
+    const booted = await Promise.allSettled(["source", "afresh"].map(boot)), failed = booted.find((b) => b.reason);
+    if (failed) throw failed.reason; // only now is every machine known that has to go again
+    const [source, afresh] = booted.map((b) => b.value);
     const before = [await ready(source), ...(await several(source))], fresh = [await ready(afresh), ...(await several(afresh))];
-    point = guarded ? (await capture(client, source)).point : await client.machine.capture(source, {}, { wait: true });
+    point = await within(120, "to capture the machine", guarded ? capture(client, source).then((taken) => taken.point) : client.machine.capture(source, {}, { wait: true }));
     const copies = [];
-    for (let i = 1; i <= forks; i++) copies.push(await keep(fork(client, point, { name: `copy ${i}` })));
-    const agent = guarded ? await Promise.all(copies.map((m) => report(client, m))) : [];
+    for (let i = 1; i <= forks; i++) copies.push(await keep(within(120, "to start a copy", fork(client, point, { name: `copy ${i}` }))));
+    const agent = guarded ? await within(60, "the agent's report", Promise.all(copies.map((m) => report(client, m)))) : [];
     const refused = agent.find((r) => r.state === "refused");
     if (refused) return { state: "refused", refusals: refused.refusals ?? [], warnings: refused.warnings ?? [], values: {} };
     const after = [];
     for (const m of [source, ...copies]) after.push(await several(m));
     return { state: agent[0]?.state ?? "alone", warnings: agent[0]?.warnings ?? [], values: compare(before, after, fresh) };
   } finally {
-    for (const m of made) {
-      await client.machine.stop(m, { force: true, wait: true }).catch(() => {});
-      await client.machine.remove(m, { disks: "boot" }).catch(() => {});
+    const drop = (promise) => within(60, "to remove it", promise).catch(() => {});
+    for (const { disk } of from) made.push(...(await client.machine.list({ disk }).catch(() => []))); // also what never started
+    for (const m of new Set(made.map(({ id }) => id))) {
+      await drop(client.machine.stop(m, { force: true, wait: true }));
+      await drop(client.machine.remove(m, { disks: "boot" }));
     }
-    if (point) await client.point.remove(point).catch(() => {});
+    if (point) await drop(client.point.remove(point));
   }
 }

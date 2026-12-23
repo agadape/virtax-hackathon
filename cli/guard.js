@@ -33,3 +33,10 @@ export async function start(client, options) {
 }
 
 export const fork = async (client, point, options = {}) => start(client, { ...options, from: await client.image.point(point) });
+
+/** Gives up what does not end: virtax waits also for what will never be. */
+export function within(seconds, what, promise) {
+  let timer;
+  const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error(`${what} took longer than ${seconds} seconds`)), seconds * 1000); });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
