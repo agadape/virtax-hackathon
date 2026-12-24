@@ -73,6 +73,8 @@ Languages and libraries, in [this run](https://github.com/agadape/virtax-hackath
 | Python: `secrets`, `uuid.uuid4`; Go: `crypto/rand` | its own | its own |
 | C: `random()`, `rand()`, `lrand48()`, with glibc and with musl | **copied** | its own |
 | Go: `math/rand`, `math/rand/v2`; C++: `std::mt19937_64` | **copied** | **copied**, with a warning |
+| Rust: `uuid` | its own | its own |
+| Rust: `rand` 0.8, 0.9 and 0.10, `fastrand` ([another run](https://github.com/agadape/virtax-hackathon/actions/runs/51613345614)) | **copied** | **copied**, with a warning |
 | Bun: `randomUUID`, `randomInt`, `getRandomValues`, `Math.random` | **copied** | does not run |
 | Bun: `randomBytes`, new EC keys | **copied** on AMD, its own on Intel | does not run |
 
@@ -219,6 +221,7 @@ The real cost is in the source. virtax alone pauses it too, for a small program 
 ## What it does not do
 
 - **It cannot take back secrets from before the snapshot.** A session key or a TLS key that was in memory is in every copy. Take the snapshot before such things are made, or change them afterwards.
+- **It does not repair Rust's `rand`**, which many programs take tokens from. So far it only warns that it does not know what the program keeps. With `strict` such a copy does not run.
 - **It does not repair Go's `math/rand`, C++'s `<random>`, Bun, Java, Ruby or PHP.** It warns of the generators there that are for play, and refuses those that make keys.
 - **It cannot see a generator that a program wrote for itself**, seeded with the time, for instance. What takes randomness from the kernel, or has the numbers of a Mersenne Twister in its code, is at least warned of. The rest looks like any other arithmetic.
 - **An OpenSSL that does not name its functions**, as in Python's `cryptography` package: the agent waits as long as it can for a moment when no thread is in it. If there is none, it only warns, for it cannot tell a key from other work.
