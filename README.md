@@ -22,9 +22,9 @@ This is not a bug in virtax. It tells the kernel of each copy that it was copied
 
 ## Prove it
 
-**On GitHub, without a server.** Fork this repository, open Actions and allow workflows there, choose `prove` and press "Run workflow". It turns a fresh runner into a virtax cluster of one, does the above, and then compares what copies of five programs give, with virtax alone and with forkaudit. It took 8 to 10 minutes each time, and ends with `PROVEN` or with what was not. [This is what it looks like](https://github.com/agadape/virtax-hackathon/actions/runs/51499196828).
+**On GitHub, without a server.** Fork this repository, open Actions and allow workflows there, choose `prove` and press "Run workflow". It turns a fresh runner into a virtax cluster of one, does the above, and then compares what copies of five programs give, with virtax alone and with forkaudit. It took 8 to 13 minutes each time, and ends with `PROVEN` or with what was not. [This is what it looks like](https://github.com/agadape/virtax-hackathon/actions/runs/51499196828).
 
-**On a computer of your own**, with Ubuntu 26.04 and KVM, that you can throw away afterwards, for it installs virtax and changes the network settings:
+**On a computer of your own**, with Ubuntu 26.04, KVM, 8 GB of memory and 32 GB free on the disk, that you can throw away afterwards, for it installs virtax and changes the network settings. It looks for all of that before it begins:
 
 ```
 git clone https://github.com/agadape/virtax-hackathon && cd virtax-hackathon
@@ -92,7 +92,9 @@ The snapshot is taken while the application is frozen, so in every copy it wakes
 2. It checks that each generator is still what was found there, and repairs it.
 3. It lets the application go on.
 
-**In the source**, the host tool lets it go on once the snapshot is whole. virtax tells the guest nothing of that moment, so `forkaudit capture` waits for it and then calls the agent through `machine.service()`. If nobody calls, the agent lets the source go by itself after 15 seconds.
+**In the source** it lets the application go on as soon as the snapshot is taken. virtax calls no hook then, but it counts in a page of the machine's memory how often it stopped the machine and let it go on, for the kernel to read. The agent reads the same page. In a copy the count is as it was, and the machine's generation id is another, so neither can take itself for the other. A plain `vx machine capture` is all it needs. On a virtax without that page, the agent lets the source go after 15 seconds.
+
+**If the agent ends**, virtax starts it again after a second, and the machine may have been held or copied meanwhile. So it writes down what it does before it does it, and goes on from there: a source is let go, and a copy that nobody repaired is stopped and refused. If it was away at the very moment of the snapshot, copies run for up to that second before they are stopped, and the report says that they may have used copied values. The kernel ends the agent last when memory runs out.
 
 ### What it finds, and what it writes
 
@@ -106,6 +108,7 @@ The snapshot is taken while the application is frozen, so in every copy it wakes
 | Redis, Valkey, nginx, PostgreSQL's `random()` | the function that makes the values: its code says where its variables are | a fresh seed or key |
 | MySQL's and MariaDB's `RAND()` | the struct with its constants | fresh state |
 | SQLite's `randomblob()` and `random()` | its output must follow from its input by ChaCha20 | fresh state |
+| The C library's `random()`, `rand()` and `lrand48()`, in glibc and musl | the struct with its pointers and constants, or in musl the variables that the functions' code refers to. One that was never seeded or used is left alone | a fresh table or seed |
 
 The rule behind the middle column is that a repair writes into the memory of a running program, so a generator has to prove itself first.
 
@@ -121,7 +124,9 @@ The agent looks at every file of code that the application has loaded. A copy is
 
 - `protected`: everything that was found was repaired.
 - `partial`: there is something in it that takes randomness, and the agent does not know what it keeps. The copy runs, and the report names the file. With `strict` it does not run.
-- `refused`: there is a generator for keys and tokens that the agent does not know, such as Bun, Deno, Java, BoringSSL, OpenSSL 1.1, or a version of Node it was never tried on; or a repair failed. The application stays frozen in that copy. The source goes on.
+- `refused`: there is a generator for keys and tokens that the agent does not know, such as Bun, Deno, Java, BoringSSL, OpenSSL 1.1, or a version of Node it was never tried on; or a repair failed, or the agent was not there when the machine was copied. The application stays frozen in that copy. The source goes on.
+
+A copy that does not run says why where its owner looks first, in `vx machine logs`, with a line that begins with `forkaudit: this copy does not run`. `forkaudit report` tells more, and ends with 1. With `{"refused": "end"}` the agent ends the frozen program instead. Then virtax stops the machine, or with `--when-it-ends restart` starts the program afresh in it, where nothing is left of what was copied in memory.
 
 ## Use it in a cluster
 
@@ -143,11 +148,17 @@ command = ["/agent"]
 hooks = ["before-capture", "after-start-from-point", "after-wake"]
 ```
 
-Then ask for the service when you make a machine, and take points of it with the host tool. This runs as `cli/example.js`, after `npm install` in `cli`:
+Then ask for the service when you make a machine. Nothing else changes: take points and start copies as before.
+
+```
+vx machine create "$BOOT" --name app --service forkaudit
+```
+
+The same from a program. This runs as `cli/example.js`, after `npm install` in `cli`:
 
 ```js
 import { connect } from "virtax";
-import { capture, fork, report, start } from "./guard.js";
+import { fork, report, start } from "./guard.js";
 
 const client = await connect();
 const source = await start(client, {
@@ -156,7 +167,7 @@ const source = await start(client, {
   services: [{ service: "forkaudit", config: {} }],
 });
 // ... until the program is as you want it copied
-const { point } = await capture(client, source);
+const point = await client.machine.capture(source, {}, { wait: true });
 const copy = await fork(client, point, { name: "copy" });
 console.log((await report(client, copy)).state);
 process.exit();
@@ -166,17 +177,16 @@ From a shell:
 
 ```
 node cli/forkaudit.js check redis:8-alpine
-node cli/forkaudit.js capture <machine> [name]
-node cli/forkaudit.js report <machine>
+node cli/forkaudit.js report <machine>...
 ```
 
 `check` ends with 0 only if every value was each copy's own, so it can stand in a pipeline.
 
-The service takes two settings. `{"strict": true}` refuses where it would only warn. `{"keep": ["python-random"]}` leaves a generator as it was copied, for simulations that must repeat; it exists only for those that make no secrets (`v8-math`, `python-random`, `mysql-rand`, `postgres-random`).
+The service takes three settings, as in `--config 'forkaudit={"strict":true}'`. `{"strict": true}` refuses where it would only warn. `{"refused": "end"}` is described above. `{"keep": ["python-random"]}` leaves a generator as it was copied, for simulations that must repeat; it exists only for those that make no secrets (`v8-math`, `python-random`, `mysql-rand`, `postgres-random`, `c-random`).
 
 ## How it was tested
 
-Everything ran on GitHub's free runners, with virtax 0.1.19 on nested KVM. The numbers are from commit `d85056f`.
+Everything ran on GitHub's free runners, with virtax 0.1.19 on nested KVM. The numbers are from commit `d85056f`. What changed since, that the agent lets the source go by itself, outlives its own end, and repairs the C library's generators, was tried in parts so far.
 
 | | What it does | Result |
 |---|---|---|
@@ -200,14 +210,15 @@ In the 35 of those cases that have the agent:
 
 After that the agent only looks once a second which files the application has loaded. Directus answered a login in 694 ms with the agent and in 688 ms without (medians of 1,799 logins after a snapshot, on [eight runners](https://github.com/agadape/virtax-hackathon/actions/runs/51495299348)).
 
-The real cost is in the source. virtax alone pauses it only for a moment. With forkaudit it stands still until the snapshot is saved, which took 1.9 s in the median, and with 4 GiB in use it was the full 15 s after which the agent lets go.
+The real cost is in the source. virtax alone pauses it too, usually for less than a tenth of a second. With forkaudit it stands still from before the agent looks through its memory until the snapshot is taken: 0.2 s in the median of 42 snapshots, and 1.2 s with 2 GB of memory in use. The snapshot need not be saved for that, only taken.
 
 ## What it does not do
 
 - **It cannot take back secrets from before the snapshot.** A session key or a TLS key that was in memory is in every copy. Take the snapshot before such things are made, or change them afterwards.
-- **It does not repair Go's `math/rand`, Bun, Java, Ruby or PHP.** It warns of the generators there that are for play, and refuses those that make keys.
+- **It does not repair Go's `math/rand`, C++'s `<random>`, Bun, Java, Ruby or PHP.** It warns of the generators there that are for play, and refuses those that make keys.
+- **It cannot see a generator that a program wrote for itself**, seeded with the time, for instance. What takes randomness from the kernel, or has the numbers of a Mersenne Twister in its code, is at least warned of. The rest looks like any other arithmetic.
 - **An OpenSSL that does not name its functions**, as in Python's `cryptography` package: the agent waits as long as it can for a moment when no thread is in it. If there is none, it only warns, for it cannot tell a key from other work.
-- **It was only run on x86-64.** The code has the numbers for arm64, but was never tried there, and finding the state of Redis, nginx and PostgreSQL reads x86-64 instructions.
+- **It was only run on x86-64.** The code has the numbers for arm64, but was never tried there. Finding the state of Redis, nginx, PostgreSQL and musl reads x86-64 instructions, and only on x86-64 does the agent see that the snapshot is taken.
 - **It leaves the kernel's `boot_id` as it is**, which is the same in every copy.
 - **It depends on how programs lay out their memory.** That is why it has a list of the versions it knows, and refuses a newer Node until someone has tried it.
 
@@ -223,7 +234,7 @@ On the way I found a bug in virtax, that two disks made at the same time can lea
 
 ## What is where
 
-- `agent/`: the guest service. `guard.go` has the hooks and the states, `generators.go`, `v8.go`, `pools.go` and `programs.go` what it finds, `threads.go` where threads stand, `system.go` what it knows of files.
+- `agent/`: the guest service. `guard.go` has the hooks and the states, `comeback.go` what virtax tells and what outlives the agent, `generators.go`, `v8.go`, `pools.go`, `programs.go` and `clib.go` what it finds, `threads.go` where threads stand, `system.go` what it knows of files.
 - `cli/`: the host tool. `check.js` is the comparison, `popular.js` how to ask each of the 18 programs.
 - `test/` and `.github/workflows/`: the tests above.
 - `setup.sh`, `prove.sh`: a cluster from nothing, and the proof.
