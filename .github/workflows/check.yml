@@ -26,7 +26,7 @@ jobs:
       - name: An image of a server that uses popular libraries
         if: contains(matrix.only, 'libraries')
         run: |
-          printf 'FROM node:26-alpine\nWORKDIR /app\nRUN npm install --no-audit --no-fund nanoid uuid socket.io && npm ls\nCOPY libraries.js .\nCMD ["node", "libraries.js"]\n' | docker build --progress plain -t localhost:5000/libraries:1 -f - test
+          docker build --progress plain -t localhost:5000/libraries:1 -f test/libraries.Dockerfile test
           docker push -q localhost:5000/libraries:1
 
       - name: Check

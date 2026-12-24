@@ -13,6 +13,7 @@ import (
 const (
 	v8Page      = 1 << 18
 	inlineNames = 75 // from so many variables on, their names are in a hash table
+	mostNames   = 1 << 14
 	intCache    = 6 * 1024
 	uuidBatch   = 128
 )
@@ -50,12 +51,12 @@ func (p *process) text(object uint64) string {
 	return string(b)
 }
 
-// variables finds the context that the variable at `at` is in, if `name` is its
-// name there, and answers where it and each variable of it is. A context is a
+// variables finds the context that the variable at `at` is in, if its name there
+// is one of those, and answers where it and each variable of it is. A context is a
 // map, a length, a description of the scope, the context around it, for some
 // scopes an extension, then the variables. The description has their names.
-func (p *process) variables(at uint64, name string) (context uint64, found map[string]uint64) {
-	from := max(at&^(v8Page-1), at-min(at, 512*8))
+func (p *process) variables(at uint64, one func(name string) bool) (context uint64, found map[string]uint64) {
+	from := at &^ (v8Page - 1)
 	before, err := p.words(from, int(at-from)/8)
 	if err != nil {
 		return
@@ -63,12 +64,16 @@ func (p *process) variables(at uint64, name string) (context uint64, found map[s
 	for i := len(before) - 4; i >= 0; i-- {
 		w, head := before[i:], from+uint64(i)*8
 		slot := (at-head)/8 - 2
-		if !isTagged(w[0]) || !isSmi(w[1], 4096) || w[1]>>32 <= slot || !isTagged(w[2]) || !isTagged(w[3]) {
+		if !isTagged(w[0]) || !isSmi(w[1], mostNames) || w[1]>>32 <= slot || !isTagged(w[2]) || !isTagged(w[3]) {
 			continue
 		}
 		names := p.names(w[2]-1, w[1]>>32)
-		for _, first := range []uint64{2, 3} { // without and with an extension
-			if object := names[slot-first]; object == 0 || p.text(object) != name {
+		first := uint64(3)
+		if w[1]>>32 == uint64(len(names))+2 { // it is too short for an extension
+			first = 2
+		}
+		for ; first >= 2; first-- {
+			if object := names[slot-first]; object == 0 || !one(p.text(object)) {
 				continue
 			}
 			found = map[string]uint64{}
@@ -85,7 +90,7 @@ func (p *process) variables(at uint64, name string) (context uint64, found map[s
 // this length, by the variables' numbers.
 func (p *process) names(info, length uint64) map[uint64]uint64 {
 	w, err := p.words(info, 4)
-	if err != nil || !isTagged(w[0]) || !isSmi(w[3], 4096) {
+	if err != nil || !isTagged(w[0]) || !isSmi(w[3], mostNames) {
 		return nil
 	}
 	count := w[3] >> 32
@@ -111,7 +116,7 @@ func (p *process) names(info, length uint64) map[uint64]uint64 {
 		return names
 	}
 	table, err := p.words(w[0]-1, 5) // map, length, how many it has, had, and can have
-	if err != nil || !isTagged(table[0]) || !isSmi(table[4], 1<<14) || table[2] != smi(count) || table[1] != smi(3+2*(table[4]>>32)) {
+	if err != nil || !isTagged(table[0]) || !isSmi(table[4], 4*mostNames) || table[2] != smi(count) || table[1] != smi(3+2*(table[4]>>32)) {
 		return nil
 	}
 	pairs, err := p.words(w[0]-1+5*8, int(table[4]>>32)*2)
@@ -176,7 +181,7 @@ func (p *process) isTrue(variable uint64) bool {
 // nodeCaches finds both from the variable that holds the first cache, which is
 // there as soon as the module is.
 func (p *process) nodeCaches(at uint64) ([]target, error) {
-	context, v := p.variables(at, "randomCache")
+	context, v := p.variables(at, func(name string) bool { return name == "randomCache" })
 	if v == nil {
 		return nil, nil
 	}

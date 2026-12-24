@@ -85,11 +85,11 @@ func TestVariables(t *testing.T) {
 				first := putContext(put, names, extension, positions)
 				for i, name := range names {
 					at := first + uint64(i)*8
-					context, found := p.variables(at, name)
+					context, found := p.variables(at, func(n string) bool { return n == name })
 					if len(found) != n || found[name] != at || found[names[n-1]] != first+uint64(n-1)*8 || !p.holds(context+1, at) {
 						t.Fatal(n, extension, positions, name, len(found))
 					}
-					if _, found := p.variables(at, "another"); found != nil {
+					if _, found := p.variables(at, func(n string) bool { return n == "another" }); found != nil {
 						t.Fatal("found by a wrong name")
 					}
 				}
@@ -103,14 +103,7 @@ func TestNodeCaches(t *testing.T) {
 	const ints, second, uuids, yes, no = 1<<20 + 4096, 1<<20 + 16384, 1<<20 + 32768, 1<<20 + 65536, 1<<20 + 65600
 	for i, how := range []string{"Node 20", "Node 24", "Node 26"} {
 		p, put := memory(t)
-		array := func(at, bytes, length uint64) uint64 {
-			put(at, [][]uint64{
-				{aMap, aMap, aMap, aMap, 0, length, 0, length, bytes, 0},              // Node 20
-				{aMap, aMap, aMap, 0, aMap, 0, 0, length, length, bytes, 0},           // Node 24
-				{aMap, aMap, aMap, 0, aMap, 0, 0, length, aMap, bytes, 0, aMap, aMap}, // Node 26
-			}[i]...)
-			return at + 1
-		}
+		array := func(at, bytes, length uint64) uint64 { return putArray(put, i, at, bytes, length) }
 		put(yes, aMap, math.Float64bits(1), aMap, smi(1))
 		put(no, aMap, 0, aMap, 0)
 		p.mem.WriteAt(fresh(intCache), ints) // and nothing in the second

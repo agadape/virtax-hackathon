@@ -7,7 +7,7 @@ on:
       long: { description: "How long for each program", default: "2m" }
   push:
     branches: [main]
-    paths: ["agent/**", "cli/**", "test/app.js", "test/plain.js", "test/hot.js", "test/keys.js", "test/start.js", "test/app.py", "test/soak.sh", ".github/workflows/soak.yml"]
+    paths: ["agent/**", "cli/**", "test/app.js", "test/plain.js", "test/hot.js", "test/keys.js", "test/pools.js", "test/libraries.Dockerfile", "test/start.js", "test/app.py", "test/soak.sh", ".github/workflows/soak.yml"]
 permissions:
   contents: read
 concurrency:
@@ -51,6 +51,12 @@ jobs:
           - { image: "node:26-alpine", program: hot.js }
           - { image: "node:20-alpine", program: keys.js }
           - { image: "node:26-alpine", program: keys.js }
+          - { image: "node:20-alpine", program: pools.js }
+          - { image: "node:22-alpine", program: pools.js }
+          - { image: "node:24-alpine", program: pools.js }
+          - { image: "node:26-alpine", program: pools.js }
+          - { image: "node:22-alpine", program: pools.js, how: CALM=1 }
+          - { image: "node:26-alpine", program: pools.js, how: CALM=1 }
           - { image: "node:20-alpine", program: start.js }
           - { image: "node:22-alpine", program: start.js }
           - { image: "node:24-alpine", program: start.js }
@@ -67,5 +73,7 @@ jobs:
         run: docker run --rm -v "$PWD/agent:/src" -w /src -e CGO_ENABLED=0 golang:1.25 go test -c -o soak.test .
       - if: matrix.image == 'python-cryptography'
         run: printf 'FROM python:3.14-alpine\nRUN pip install -q cryptography\n' | docker build -q -t python-cryptography -
+      - if: matrix.program == 'pools.js'
+        run: docker build --progress plain --build-arg node=${{ matrix.image }} -t libraries -f test/libraries.Dockerfile test
       - name: Soak
-        run: bash test/soak.sh ${{ matrix.image }} ${{ matrix.program }} ${{ inputs.long || '2m' }} ${{ matrix.how }}
+        run: bash test/soak.sh ${{ matrix.program == 'pools.js' && 'libraries' || matrix.image }} ${{ matrix.program }} ${{ inputs.long || '2m' }} ${{ matrix.how }}

@@ -207,6 +207,10 @@ func (g *guard) look(deadline time.Time) (wait time.Duration) {
 		if p.unseeded {
 			g.warn("process %d: Math.random may repeat in a JavaScript context first used after the fork", pid)
 		}
+		slices.Sort(p.strangers)
+		for _, name := range p.strangers {
+			g.warn("process %d may keep random bytes ready in its variable %q, which the agent does not know", pid, name)
+		}
 		if len(targets) == 0 && !sure {
 			g.warn("process %d (%s) has nothing the agent knows", pid, filepath.Base(p.exe))
 		}

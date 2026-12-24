@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
+	"math"
 	"slices"
 	"sync"
 )
@@ -24,15 +25,15 @@ type target struct {
 	pid     int
 	at      uint64   // what is written
 	of      uint64   // whose it is: V8 leaves old copies of what it moved, and each is written
-	state   uint64   // v8-math: the generator's two words; v8-seed: what points to it; node: the first cache's variable
+	state   uint64   // v8-math: the generator's two words; v8-seed: what points to it; node, pools: the first cache's variable
 	form    form     // v8-math: how a number is made of the state
 	left    uint64   // v8-math: the variable that says how many numbers are left
 	was     []uint64 // v8-seed: its numbers, which proved it
 	code    span     // openssl: where its functions are
 	keys    spans    // openssl: where the function is that makes keys
-	spent   uint64   // node: what says that all of the cache is used
-	bytes   []span   // node: the cache itself, where its bytes are random
-	context uint64   // node: the module's, as V8 points to it
+	spent   uint64   // node, pools: what says that all of the cache is used
+	bytes   []span   // node, pools: the cache itself, where its bytes are random
+	context uint64   // node, pools: the module's, or the object, as V8 points to it
 	filling uint64   // node: the variable that says that new bytes are on their way
 	ended   bool     // node: what is left of a thread that has ended
 	live    bool     // node: a thread may be using it, or new bytes be on their way
@@ -52,7 +53,7 @@ var moduleName = [2]uint64{binary.LittleEndian.Uint64([]byte("randomCa")), uint6
 func (p *process) scan() ([]target, uint64, error) {
 	var mu sync.Mutex
 	var found []target
-	caches, arrays := map[uint64]bool{}, map[uint64]bool{}
+	caches, arrays := map[uint64]bool{}, map[uint64]uint64{} // the second with how many bytes they have
 	known := map[uint64]bool{}
 	pages := map[uint64]bool{} // where V8 may have one, and whether a context of JavaScript's is there
 	module := false
@@ -99,10 +100,10 @@ func (p *process) scan() ([]target, uint64, error) {
 			}
 			at := b.at + uint64(i)*8
 			switch w := b.words[i:]; {
-			case v == intCache && p.bytesOf(w, intCache) != 0:
+			case ofPool(v) && p.bytesOf(w, v) != 0:
 				mu.Lock()
 				for _, back := range []uint64{40, 48, 56} { // the object this is in; one of them is its start
-					arrays[at-back] = true
+					arrays[at-back] = v
 				}
 				mu.Unlock()
 			case v == smi(64) && isDoubles(w):
@@ -120,35 +121,69 @@ func (p *process) scan() ([]target, uint64, error) {
 	// A copy that is out of date is no reason for doubt when another, of the same
 	// module, is as it should be.
 	doubts, proven := map[uint64]error{}, map[uint64]bool{}
+	pool := func(variable, length uint64) {
+		switch t, stranger := p.pool(variable, length); {
+		case t.kind != "":
+			add(t)
+		case stranger != "":
+			mu.Lock()
+			if !slices.Contains(p.strangers, stranger) {
+				p.strangers = append(p.strangers, stranger)
+			}
+			mu.Unlock()
+		}
+	}
 	again, err := p.each(pagesOf(pages), func(b block) {
 		for i, v := range b.words[:min(b.fresh+1, len(b.words))] {
-			if !isSmi(v, intCache) {
+			if !isSmi(v, mostPool) && v != smi(math.MaxUint32) {
 				continue
 			}
+			// length is of the array that a variable near this one holds, or 0.
+			length := func(near int) uint64 {
+				if near = i + near; near < 0 || near >= len(b.words) || !isTagged(b.words[near]) {
+					return 0
+				}
+				return arrays[b.words[near]-1]
+			}
+			at := b.at + uint64(i)*8
 			// The variable that holds the first cache comes before how much of it is used.
-			if i > 0 && isTagged(b.words[i-1]) && arrays[b.words[i-1]-1] {
-				ready, err := p.nodeCaches(b.at + uint64(i-1)*8)
-				if len(ready) == 0 {
-					continue
-				}
-				mu.Lock()
-				if err != nil {
-					doubts[ready[0].of] = err
-				} else {
-					proven[ready[0].of] = true
-				}
-				mu.Unlock()
+			before := length(-1)
+			if before == intCache && isSmi(v, intCache) {
+				ready, err := p.nodeCaches(at - 8)
 				for _, t := range ready {
+					mu.Lock()
+					if err != nil {
+						doubts[t.of] = err
+					} else {
+						proven[t.of] = true
+					}
+					mu.Unlock()
 					if err == nil {
 						add(t)
 					}
 				}
+				if len(ready) > 0 {
+					continue
+				}
+			}
+			if before != 0 {
+				pool(at-8, before)
+			}
+			if i >= b.fresh {
 				continue
+			}
+			if after := length(1); after != 0 {
+				pool(at+8, after)
+			}
+			if i > 0 && i+1 < len(b.words) && isSmi(b.words[i-1], math.MaxUint32) && isTagged(b.words[i+1]) && (length(2) == socketIOBytes || v == smi(math.MaxUint32)) {
+				if t, ok := p.socketIO(at); ok {
+					add(t)
+				}
 			}
 			// A context of JavaScript's globals holds, one after another, how many
 			// numbers are left, the state and the store.
 			w := b.words[i:]
-			if v > smi(64) || i >= b.fresh || len(w) < 3 || !isTagged(w[1]) || !isTagged(w[2]) || !caches[w[2]-1] {
+			if v > smi(64) || len(w) < 3 || !isTagged(w[1]) || !isTagged(w[2]) || !caches[w[2]-1] {
 				continue
 			}
 			t := target{kind: kindV8, pid: p.pid, at: w[2] - 1 + 16, of: w[2], state: w[1] - 1 + 16, left: b.at + uint64(i)*8}
@@ -282,23 +317,6 @@ func (p *process) repair(t target) error {
 			return errChanged
 		}
 		return write(t.at, make([]byte, 4))
-	case kindUUID, kindInt:
-		again, err := p.nodeCaches(t.state)
-		if err != nil || !slices.ContainsFunc(again, func(a target) bool { return a.at == t.at && slices.Equal(a.bytes, t.bytes) }) {
-			return errChanged
-		}
-		if !t.live || len(t.bytes) == 0 {
-			return write(t.at, binary.LittleEndian.AppendUint64(nil, t.spent))
-		}
-		// A thread may have the variable in hand, so that writing it is lost or worse.
-		// New bytes are right at any moment. But where nothing says that a thread is
-		// there it may have ended, and the bytes be someone else's.
-		for _, cache := range t.bytes {
-			if err := write(cache.from, fresh(int(cache.to-cache.from))); err != nil {
-				return err
-			}
-		}
-		return nil
 	case kindV8:
 		if form, making := p.provesV8(t); form != t.form || making {
 			return errChanged
@@ -324,6 +342,21 @@ func (p *process) repair(t target) error {
 			return errChanged
 		}
 		return write(t.at, append([]byte{0x70, 2, 0, 0}, fresh(624*4)...)) // index 624: make new numbers first
+	default:
+		if !slices.ContainsFunc(p.again(t), func(a target) bool { return a.at == t.at && slices.Equal(a.bytes, t.bytes) }) {
+			return errChanged
+		}
+		if !t.live || len(t.bytes) == 0 {
+			return write(t.at, binary.LittleEndian.AppendUint64(nil, t.spent))
+		}
+		// A thread may have the variable in hand, so that writing it is lost or worse.
+		// New bytes are right at any moment. But where nothing says that a thread is
+		// there it may have ended, and the bytes be someone else's.
+		for _, cache := range t.bytes {
+			if err := write(cache.from, fresh(int(cache.to-cache.from))); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
-	return errors.New("not a kind of generator")
 }

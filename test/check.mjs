@@ -11,8 +11,8 @@ const cases = [
   ...["python:3.12-slim", "python:3.14-alpine"].map((image) => ({ image, ...python, state: "protected" })),
   { image: "golang:1.25-alpine", copied: ["math/rand.New()"], own: ["crypto/rand", "EC private key"], state: "partial", left: ["math/rand", "math/rand/v2", "math/rand.New()"] },
   { image: "oven/bun:1-alpine", copied: ["Math.random"], state: "refused" },
-  { image: `${process.env.IP}:5000/libraries:1`, ask: `node -e 'fetch("http://127.0.0.1:8080").then(async (a) => console.log(await a.text()))'`, copied: ["nanoid", "uuid v4", "uuid v7", "socket.io session"], state: "protected",
-    left: ["nanoid", "socket.io session"] }, // these keep random bytes of their own, which the agent does not know yet
+  { image: `${process.env.IP}:5000/libraries:1`, ask: `node -e 'fetch("http://127.0.0.1:8080").then(async (a) => console.log(await a.text()))'`,
+    copied: ["nanoid 3", "nanoid 5", "nanoid 6", "uuid 8 v4", "uuid 11 v4", "uuid 11 v7", "uuid 14 v7", "uid", "socket.io session"], state: "protected" },
 ];
 
 const cli = fileURLToPath(new URL("../cli/forkaudit.js", import.meta.url));

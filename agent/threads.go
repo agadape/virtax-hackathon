@@ -167,9 +167,17 @@ func (p *process) uses(threads []thread, found []target) (use string) {
 			}
 		}
 	}
+	computing := slices.ContainsFunc(threads, func(t thread) bool { return t.computing })
 	for i, t := range found {
 		// Bytes that are on their way count from the first on as soon as they are there.
-		found[i].live = named[t.context] || !t.ended && p.isTrue(t.filling)
+		filling := !t.ended && p.isTrue(t.filling)
+		found[i].live = named[t.context] || filling
+		if t.kind == kindSocketIO { // an object may be in a register only
+			found[i].live = !t.ended && computing
+			if filling { // to where nobody can see them yet
+				use = "random bytes for socket.io's sessions were on their way"
+			}
+		}
 		if _, making := p.provesV8(t); t.kind == kindV8 && making {
 			use = "Math.random was making its next numbers"
 		}
