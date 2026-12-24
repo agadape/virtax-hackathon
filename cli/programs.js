@@ -23,7 +23,7 @@ export function subject(image, given = {}) {
   const { env, command, ask } = given.ask ? given : (popular.find((p) => p.image.test(image)) ?? {});
   if (ask) return { image: full(image), ask, ...(command ? { command: ["sh", "-c", command] } : {}), ...(env ? { env } : {}) };
   const runtime = runtimes.find((r) => r.image.test(image));
-  if (!runtime) throw new Error(`${image}: say with --ask what to ask it, such as 'wget -qO- localhost:3000/login'`);
+  if (!runtime) throw new Error(`${image}: say with --ask what to ask it, such as 'wget -qO- 127.0.0.1:3000/login'`);
   const PROGRAM = readFileSync(new URL(`programs/${runtime.source}`, import.meta.url), "utf8");
   return { image: full(image), command: ["sh", "-c", runtime.run], env: { PROGRAM }, ask: runtime.ask };
 }

@@ -20,7 +20,7 @@ A program of your own:
 ```
 ./prove.sh node:24-alpine \
   --command "exec node -e 'require(\"http\").createServer((q, a) => a.end(crypto.randomUUID())).listen(3000)'" \
-  --ask "wget -qO- localhost:3000"
+  --ask "wget -qO- 127.0.0.1:3000"
 ```
 
 If you have a cluster already with forkaudit in it as a guest service (see the end of `setup.sh`), set `VIRTAX_API` and `VIRTAX_API_KEY`, and `prove.sh` uses that one.

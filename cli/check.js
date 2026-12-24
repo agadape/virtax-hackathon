@@ -26,9 +26,12 @@ export async function check(client, { image, command, env = {}, ask, guarded, fo
   };
   const ready = async (machine) => {
     for (const give = Date.now() + patience; ; await sleep(500)) try { return await answer(machine); } catch (error) {
-      const { phase } = await client.machine.get(machine);
-      if (phase !== "running") throw new Error(`the machine is ${phase}, for its program ended. It said last:\n  ${said.get(machine.id).join("\n  ")}`);
-      if (Date.now() > give) throw error;
+      const { phase } = await client.machine.get(machine), last = said.get(machine.id);
+      const told = last.length ? ` It said last:\n  ${last.join("\n  ")}` : " It said nothing.";
+      if (phase !== "running") throw new Error(`the machine is ${phase}, for its program ended.${told}`);
+      if (Date.now() < give) continue;
+      const other = /\blocalhost\b/.test(ask) ? " In some images localhost is only ::1, so try 127.0.0.1." : "";
+      throw new Error(`${error.message.trim()}, for ${patience / 1000} seconds.${other} The program runs.${told}`);
     }
   };
   const several = async (machine) => { const all = []; for (let i = 0; i < asks; i++) all.push(await answer(machine)); return all; };
