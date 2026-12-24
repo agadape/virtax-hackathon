@@ -22,7 +22,7 @@ This is not a bug in virtax. It tells the kernel of each copy that it was copied
 
 ## Prove it
 
-**On GitHub, without a server.** Fork this repository, open Actions and allow workflows there, choose `prove` and press "Run workflow". It turns a fresh runner into a virtax cluster of one, does the above, and then compares what copies of five programs give, with virtax alone and with forkaudit. It took 8 to 13 minutes each time, and ends with `PROVEN` or with what was not. [This is what it looks like](https://github.com/agadape/virtax-hackathon/actions/runs/51499196828).
+**On GitHub, without a server.** Fork this repository, open Actions and allow workflows there, choose `prove` and press "Run workflow". It turns a fresh runner into a virtax cluster of one, does the above, and then compares what copies of five programs give, with virtax alone and with forkaudit. It took 8 to 13 minutes each time, and ends with `PROVEN` or with what was not. [This is what it looks like](https://github.com/agadape/virtax-hackathon/actions/runs/51602587991).
 
 **On a computer of your own**, with Ubuntu 26.04, KVM, 8 GB of memory and 32 GB free on the disk, that you can throw away afterwards, for it installs virtax and changes the network settings. It looks for all of that before it begins:
 
@@ -43,7 +43,7 @@ If you have a cluster with forkaudit in it already, set `VIRTAX_API` and `VIRTAX
 
 ## What copies of 18 programs have in common
 
-`forkaudit check` starts a machine, copies it three times, starts another afresh, and asks each of them for new values. A value is copied when it was made after the snapshot and still came out in more than one machine. These are the images as they are published, some with a small configuration (all of it is in [popular.js](cli/popular.js)), in [this run](https://github.com/agadape/virtax-hackathon/actions/runs/51495361074):
+`forkaudit check` starts a machine, copies it three times, starts another afresh, and asks each of them for new values. A value is copied when it was made after the snapshot and still came out in more than one machine. These are the images as they are published, some with a small configuration (all of it is in [popular.js](cli/popular.js)), in [this run](https://github.com/agadape/virtax-hackathon/actions/runs/51602599850):
 
 | Program | What was asked for | virtax alone | with forkaudit |
 |---|---|---|---|
@@ -63,7 +63,7 @@ If you have a cluster with forkaudit in it already, set `VIRTAX_API` and `VIRTAX
 
 Not all of these are secrets. nginx's request id and the results of `RAND()` and `random()` were never meant to be. A new connection to PostgreSQL is a new process that starts afresh, so only open ones are affected. And the last six are fine only in the value that was asked for: forkaudit still warns of other generators in them.
 
-Languages and libraries, in [this run](https://github.com/agadape/virtax-hackathon/actions/runs/51495356138):
+Languages and libraries, in [this run](https://github.com/agadape/virtax-hackathon/actions/runs/51602575902):
 
 | | virtax alone | with forkaudit |
 |---|---|---|
@@ -71,7 +71,8 @@ Languages and libraries, in [this run](https://github.com/agadape/virtax-hackath
 | nanoid 3, 5 and 6, uuid 8, 11 and 14, uid, socket.io | **copied** | its own |
 | Python 3.12, 3.14: `ssl.RAND_bytes`, `random` | **copied** | its own |
 | Python: `secrets`, `uuid.uuid4`; Go: `crypto/rand` | its own | its own |
-| Go: `math/rand`, `math/rand/v2` | **copied** | **copied**, with a warning |
+| C: `random()`, `rand()`, `lrand48()`, with glibc and with musl | **copied** | its own |
+| Go: `math/rand`, `math/rand/v2`; C++: `std::mt19937_64` | **copied** | **copied**, with a warning |
 | Bun: everything | **copied** | does not run |
 
 ## How it works
@@ -186,14 +187,14 @@ The service takes three settings, as in `--config 'forkaudit={"strict":true}'`. 
 
 ## How it was tested
 
-Everything ran on GitHub's free runners, with virtax 0.1.19 on nested KVM. The numbers are from commit `d85056f`. What changed since, that the agent lets the source go by itself, outlives its own end, and repairs the C library's generators, was tried in parts so far.
+Everything ran on GitHub's free runners, with virtax 0.1.19 on nested KVM. The numbers are from commit `e0d4da6`.
 
 | | What it does | Result |
 |---|---|---|
-| [`machines`](https://github.com/agadape/virtax-hackathon/actions/runs/51495350353) | 37 cases on real machines, each with a source and three copies: Node 20 to 26, Python 3.9 to 3.15, threads and child processes that come and go, 4 GiB of memory, RSA keys being made, and what must be refused | 37 of 37 as expected. With the agent none of 417,247 values was copied. In the two cases without it 25,295 of 37,362 were |
-| [`soak`](https://github.com/agadape/virtax-hackathon/actions/runs/51495348421) | holds, reads, repairs and lets go a running program in a container, thousands of times. The program must not crash, its data must stay whole, and no value may come twice | 58 of 58 jobs, 93,963 rounds, no repair lost |
-| [`check`](https://github.com/agadape/virtax-hackathon/actions/runs/51495356138), [`census`](https://github.com/agadape/virtax-hackathon/actions/runs/51495361074) | the two tables above | 15 of 15 jobs |
-| [`prove`](https://github.com/agadape/virtax-hackathon/actions/runs/51499196828) | all of it from nothing, as above | proven, as in the 4 runs before it |
+| [`machines`](https://github.com/agadape/virtax-hackathon/actions/runs/51602563765) | 37 cases on real machines, each with a source and three copies: Node 20 to 26, Python 3.9 to 3.15, threads and child processes that come and go, 4 GiB of memory, RSA keys being made, and what must be refused | 37 of 37 as expected. In 34 cases with the agent none of 479,400 values was copied. In one more it was told to leave Python's `random` as it was, and did. In the two cases without it 27,660 of 38,460 were |
+| [`soak`](https://github.com/agadape/virtax-hackathon/actions/runs/51602610796) | holds, reads, repairs and lets go a running program in a container, thousands of times. The program must not crash, its data must stay whole, and no value may come twice | 63 of 63 jobs, 116,655 rounds with 35 million values, no repair lost |
+| [`check`](https://github.com/agadape/virtax-hackathon/actions/runs/51602575902), [`census`](https://github.com/agadape/virtax-hackathon/actions/runs/51602599850) | the two tables above | 16 of 16 jobs |
+| [`prove`](https://github.com/agadape/virtax-hackathon/actions/runs/51602587991) | all of it from nothing, as above | proven, as in the 6 runs before it |
 
 One good run says little about what is rare, so the same things are done many times. That found most of what was wrong with the agent: a write into the memory of a thread that had just ended, a `Math.random` seed that one time in 32,768 was taken for something else, and functions that make keys in Node 20, 22 and 24 which the agent did not see.
 
@@ -203,14 +204,14 @@ In the 35 of those cases that have the agent:
 
 | | Median | Longest |
 |---|---|---|
-| to freeze the application | 3 ms | 5 ms |
-| to look through its memory | 48 ms | 1.4 s, with 4 GiB in use |
-| in a copy, to wait for the kernel | 2 ms | 8 ms |
-| in a copy, to repair | 50 ms | 289 ms |
+| to freeze the application | 3 ms | 7 ms |
+| to look through its memory | 31 ms | 1.2 s, with 4 GiB in use |
+| in a copy, to wait for the kernel | 3 ms | 4 ms |
+| in a copy, to repair | 50 ms | 367 ms |
 
-After that the agent only looks once a second which files the application has loaded. Directus answered a login in 694 ms with the agent and in 688 ms without (medians of 1,799 logins after a snapshot, on [eight runners](https://github.com/agadape/virtax-hackathon/actions/runs/51495299348)).
+After that the agent only looks once a second which files the application has loaded. Directus answered a login in 694 ms with the agent and in 688 ms without (medians of 1,799 logins after a snapshot, on [eight runners](https://github.com/agadape/virtax-hackathon/actions/runs/51495299348), with commit `d85056f`).
 
-The real cost is in the source. virtax alone pauses it too, usually for less than a tenth of a second. With forkaudit it stands still from before the agent looks through its memory until the snapshot is taken: 0.2 s in the median of 42 snapshots, and 1.2 s with 2 GB of memory in use. The snapshot need not be saved for that, only taken.
+The real cost is in the source. virtax alone pauses it too, for a small program usually less than a tenth of a second. With forkaudit it stands still from before the agent looks through its memory until the snapshot is taken: 0.2 s in the median of those 35 cases, 1.7 s with 2 GB of memory in use and 3.3 s with 4 GB. The snapshot need not be saved for that, only taken.
 
 ## What it does not do
 
