@@ -228,3 +228,5 @@ On the way I found a bug in virtax, that two disks made at the same time can lea
 - `test/` and `.github/workflows/`: the tests above.
 - `setup.sh`, `prove.sh`: a cluster from nothing, and the proof.
 - `spikes/`: experiments from the first day, before there was an agent.
+
+The license is [MIT](LICENSE).
