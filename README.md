@@ -73,7 +73,8 @@ Languages and libraries, in [this run](https://github.com/agadape/virtax-hackath
 | Python: `secrets`, `uuid.uuid4`; Go: `crypto/rand` | its own | its own |
 | C: `random()`, `rand()`, `lrand48()`, with glibc and with musl | **copied** | its own |
 | Go: `math/rand`, `math/rand/v2`; C++: `std::mt19937_64` | **copied** | **copied**, with a warning |
-| Bun: everything | **copied** | does not run |
+| Bun: `randomUUID`, `randomInt`, `getRandomValues`, `Math.random` | **copied** | does not run |
+| Bun: `randomBytes`, new EC keys | **copied** on AMD, its own on Intel | does not run |
 
 ## How it works
 
@@ -131,20 +132,12 @@ A copy that does not run says why where its owner looks first, in `vx machine lo
 
 ## Use it in a cluster
 
-`setup.sh` does all of this for a new cluster of one. For one that you have, build the agent and push it to a registry that your workers can reach:
-
-```
-docker run --rm -v "$PWD/agent:/src" -w /src -e CGO_ENABLED=0 golang:1.25 go build -trimpath -ldflags=-s -buildvcs=false -o agent .
-docker build -t registry.example.com/forkaudit:1 agent
-docker push registry.example.com/forkaudit:1
-```
-
-Add it to `cluster.toml`, and run `virtax-install up cluster.toml`:
+`setup.sh` makes a new cluster of one, with the agent built from this repository. For a cluster that you have, add the published image to `cluster.toml`, and run `virtax-install up cluster.toml`:
 
 ```toml
 [[cluster.guest_services]]
 name = "forkaudit"
-image = "registry.example.com/forkaudit:1"
+image = "ghcr.io/agadape/forkaudit:1.0.0"
 command = ["/agent"]
 hooks = ["before-capture", "after-start-from-point", "after-wake"]
 ```
@@ -152,10 +145,20 @@ hooks = ["before-capture", "after-start-from-point", "after-wake"]
 Then ask for the service when you make a machine. Nothing else changes: take points and start copies as before.
 
 ```
-vx machine create "$BOOT" --name app --service forkaudit
+BOOT=$(vx disk from-image docker.io/library/redis:8-alpine --name app-boot --json | jq -r .id)
+vx disk wait "$BOOT"
+M=$(vx machine create "$BOOT" --name app --service forkaudit --wait --json | jq -r .id)
 ```
 
-The same from a program. This runs as `cli/example.js`, after `npm install` in `cli`:
+The image is for x86-64, and nothing is in it but the agent. It was built from the tag [`v1.0.0`](https://github.com/agadape/virtax-hackathon/tree/v1.0.0) by [this run](https://github.com/agadape/virtax-hackathon/actions/runs/51610109459), and a number is never given twice. It was added in this way to a cluster that had none, and [the whole proof](https://github.com/agadape/virtax-hackathon/actions/runs/51610910207/job/159522645060) ran with it. To build it yourself instead, for a registry that your workers can reach:
+
+```
+docker run --rm -v "$PWD/agent:/src" -w /src -e CGO_ENABLED=0 golang:1.25 go build -trimpath -ldflags=-s -buildvcs=false -o agent .
+docker build -t registry.example.com/forkaudit:1 agent
+docker push registry.example.com/forkaudit:1
+```
+
+To make the machine from a program: this runs as `cli/example.js`, after `npm install` in `cli`:
 
 ```js
 import { connect } from "virtax";
@@ -174,11 +177,11 @@ console.log((await report(client, copy)).state);
 process.exit();
 ```
 
-From a shell:
+From a shell, with the ids of the machines:
 
 ```
 node cli/forkaudit.js check redis:8-alpine
-node cli/forkaudit.js report <machine>...
+node cli/forkaudit.js report "$M"
 ```
 
 `check` ends with 0 only if every value was each copy's own, so it can stand in a pipeline.
