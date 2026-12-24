@@ -7,9 +7,16 @@ import { SERVICE, capture, fork, report, start, within } from "./guard.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** Keeps the last lines of a machine's program: once that ends, virtax stops the machine and tells them no more. */
+async function listen(client, machine, signal, lines) {
+  try {
+    for await (const { line } of client.machine.logs(machine, { follow: true, signal })) if (lines.push(line) > 12) lines.shift();
+  } catch { /* the machine is gone */ }
+}
+
 /** Runs the whole comparison on real machines, with the agent in them or without. */
 export async function check(client, { image, command, env = {}, ask, guarded, forks = 3, asks = 5, patience = 120_000 }) {
-  const made = [], from = [];
+  const made = [], from = [], said = new Map(), done = new AbortController();
   let point;
   const keep = async (machine) => { made.push(await machine); return machine; };
   const answer = async (machine) => {
@@ -18,7 +25,11 @@ export async function check(client, { image, command, env = {}, ask, guarded, fo
     return values(Buffer.from(output).toString());
   };
   const ready = async (machine) => {
-    for (const give = Date.now() + patience; ; await sleep(500)) try { return await answer(machine); } catch (error) { if (Date.now() > give) throw error; }
+    for (const give = Date.now() + patience; ; await sleep(500)) try { return await answer(machine); } catch (error) {
+      const { phase } = await client.machine.get(machine);
+      if (phase !== "running") throw new Error(`the machine is ${phase}, for its program ended. It said last:\n  ${said.get(machine.id).join("\n  ")}`);
+      if (Date.now() > give) throw error;
+    }
   };
   const several = async (machine) => { const all = []; for (let i = 0; i < asks; i++) all.push(await answer(machine)); return all; };
   try {
@@ -30,6 +41,7 @@ export async function check(client, { image, command, env = {}, ask, guarded, fo
     const booted = await Promise.allSettled(["source", "afresh"].map(boot)), failed = booted.find((b) => b.reason);
     if (failed) throw failed.reason; // only now is every machine known that has to go again
     const [source, afresh] = booted.map((b) => b.value);
+    for (const machine of [source, afresh]) { said.set(machine.id, []); listen(client, machine, done.signal, said.get(machine.id)); }
     const before = [await ready(source), ...(await several(source))], fresh = [await ready(afresh), ...(await several(afresh))];
     point = await within(120, "to capture the machine", guarded ? capture(client, source).then((taken) => taken.point) : client.machine.capture(source, {}, { wait: true }));
     const copies = [];
@@ -41,6 +53,7 @@ export async function check(client, { image, command, env = {}, ask, guarded, fo
     for (const m of [source, ...copies]) after.push(await several(m));
     return { state: agent[0]?.state ?? "alone", warnings: agent[0]?.warnings ?? [], values: compare(before, after, fresh) };
   } finally {
+    done.abort();
     const drop = (promise) => within(60, "to remove it", promise).catch(() => {});
     for (const { disk } of from) made.push(...(await client.machine.list({ disk }).catch(() => []))); // also what never started
     for (const m of new Set(made.map(({ id }) => id))) {

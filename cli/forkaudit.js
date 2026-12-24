@@ -6,10 +6,11 @@ import { SERVICE, capture, report } from "./guard.js";
 import { subject } from "./programs.js";
 import { table } from "./table.js";
 
-const usage = `usage: forkaudit check <image>... [--ask <command>] [--command <command>] [--json]
+const usage = `usage: forkaudit check <image>... [--ask <command>] [--command <command>] [--env NAME=value]... [--json]
          finds the random values that copies of a machine have in common, with and
          without the agent. A plain node, python, golang or bun image is given a
-         program that uses every generator it has; for any other say what to ask it.
+         program that uses every generator it has, and some programs that many people
+         run are known, such as redis; for any other say what to ask it.
        forkaudit capture <machine> [name]
          takes a point of a machine, and lets it go on once the snapshot is whole
        forkaudit report <machine>
@@ -39,9 +40,10 @@ async function checkAll(client, images, options) {
 
 let given;
 try {
-  given = parseArgs({ allowPositionals: true, options: { ask: { type: "string" }, command: { type: "string" }, json: { type: "boolean" } } });
+  given = parseArgs({ allowPositionals: true, options: { ask: { type: "string" }, command: { type: "string" }, env: { type: "string", multiple: true }, json: { type: "boolean" } } });
 } catch (error) { console.error(`${error.message}\n${usage}`); process.exit(2); }
 const { values: options, positionals: [command, ...rest] } = given;
+if (options.env) options.env = Object.fromEntries(options.env.map((e) => [e.split("=")[0], e.slice(e.indexOf("=") + 1)]));
 if (!rest.length || !["check", "capture", "report"].includes(command)) { console.error(usage); process.exit(2); }
 
 const client = await connect();

@@ -1,5 +1,6 @@
 // What to run in a machine, and what to ask of it.
 import { readFileSync } from "node:fs";
+import { popular } from "./popular.js";
 
 const at = "http://127.0.0.1:8080", fetched = `'fetch("${at}").then(async (a) => console.log(await a.text()))'`;
 
@@ -17,9 +18,10 @@ function full(image) {
   return rest.length && /[.:]|^localhost$/.test(first) ? image : `docker.io/${rest.length ? "" : "library/"}${image}`;
 }
 
-/** What to run and what to ask for an image: what is given, else a program of ours. */
-export function subject(image, { command, ask } = {}) {
-  if (ask) return { image: full(image), ask, ...(command ? { command: ["sh", "-c", command] } : {}) };
+/** What to run and what to ask for an image: what is given, else what is known of it, else a program of ours. */
+export function subject(image, given = {}) {
+  const { env, command, ask } = given.ask ? given : (popular.find((p) => p.image.test(image)) ?? {});
+  if (ask) return { image: full(image), ask, ...(command ? { command: ["sh", "-c", command] } : {}), ...(env ? { env } : {}) };
   const runtime = runtimes.find((r) => r.image.test(image));
   if (!runtime) throw new Error(`${image}: say with --ask what to ask it, such as 'wget -qO- localhost:3000/login'`);
   const PROGRAM = readFileSync(new URL(`programs/${runtime.source}`, import.meta.url), "utf8");

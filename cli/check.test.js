@@ -40,6 +40,14 @@ test("a plain runtime image needs no question, any other does", () => {
   assert.deepEqual(subject("my/shop:1", { ask: "true" }), { image: "docker.io/my/shop:1", ask: "true" });
 });
 
+test("a popular program is known by its image, unless a question is given", () => {
+  assert.match(subject("redis:8-alpine").ask, /acl genpass/);
+  assert.equal(subject("ghcr.io/etherpad/etherpad:3").env, undefined);
+  assert.deepEqual(subject("mysql:8.4").env, { MYSQL_ALLOW_EMPTY_PASSWORD: "1" });
+  assert.equal(subject("redis", { ask: "true" }).ask, "true");
+  assert.throws(() => subject("my/redis-commander:1"), /--ask/);
+});
+
 test("short names of images are those of Docker's Hub", () => {
   const names = { "node:26": "docker.io/library/node:26", "oven/bun:1": "docker.io/oven/bun:1", "localhost:5000/shop:1": "localhost:5000/shop:1", "ghcr.io/me/shop": "ghcr.io/me/shop" };
   for (const [short, name] of Object.entries(names)) assert.equal(subject(short, { ask: "true" }).image, name);
@@ -52,6 +60,8 @@ test("the table has a line for each value, and what the agent said", () => {
     "  id                        COPIED                    its own",
     "  ! careful",
   ]);
+  const many = ["process 7 (a): x", "process 9 (a): x", "process 9 (b): x", "careful"];
+  assert.deepEqual(table({ image: "node:26", alone: { values: {} }, guarded: { state: "partial", values: {}, warnings: many } }).slice(1), ["  ! 3 processes (a, b): x", "  ! careful"]);
   assert.match(table({ image: "bun:1", alone: { values: { id: copied } }, guarded: { state: "refused", values: {}, refusals: ["no"] } })[1], /COPIED +does not run/);
   assert.match(table({ image: "shop:1", alone: { values: { id: copied } }, guarded: { state: "protected", values: { id: copied } } })[2], /said nothing of id/);
 });

@@ -1,0 +1,42 @@
+# Programs that many people run, as their makers publish them: which random values
+# do copies of a machine have in common, with virtax alone and with the agent.
+name: census
+on:
+  workflow_dispatch:
+    inputs:
+      only: { description: "Images, by spaces", default: "" }
+permissions:
+  contents: read
+concurrency:
+  group: census-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  census:
+    strategy:
+      fail-fast: false
+      matrix:
+        images: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["postgres:18-alpine redis:8-alpine", "mysql:8.4 valkey/valkey:9-alpine", "mariadb:11 nginx:alpine", "mongo:8 haproxy:alpine", "caddy:2-alpine rabbitmq:4-alpine", "louislam/uptime-kuma:2 nodered/node-red:latest", "etherpad/etherpad:latest directus/directus:11", "grafana/grafana:latest gitea/gitea:latest", "phpmyadmin:latest quay.io/jupyter/base-notebook:latest"]') }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/virtax
+      - name: Check
+        run: |
+          . spikes/lib.sh
+          node cli/forkaudit.js check ${{ matrix.images }} | tee told || true # what is copied is told, and fails nothing here
+          { echo '```'; cat told; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+          for image in ${{ matrix.images }}; do grep -q "^$image " told; done
+
+  twins:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/virtax
+      - name: Log in to one copy of a Redis with the password of the other
+        run: |
+          . spikes/lib.sh
+          ln -s ../cli/node_modules demo/node_modules
+          node demo/redis.mjs
