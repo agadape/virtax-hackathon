@@ -40,6 +40,7 @@ const cases = [
   { name: "node20 late", ...node("node:20-alpine", LATE) },
   { name: "node20 starting", ...node("node:20-alpine", { SRC: startApp }) },
   { name: "node20 keys", ...node("node:20-alpine", { SRC: keysApp }) },
+  { name: "node20 long key", ...node("node:20-alpine", { SRC: keysApp, BITS: "16384" }), states: ["refused"] },
   { name: "node20 keys sync", ...node("node:20-alpine", { SRC: keysApp, SYNC: "1" }) },
   { name: "python3.15", ...python("python:3.15-slim") },
   { name: "python3.14", ...python("python:3.14-alpine") },
