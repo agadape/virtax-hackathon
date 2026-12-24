@@ -87,6 +87,41 @@ func TestPools(t *testing.T) {
 	}
 }
 
+func TestNanoid(t *testing.T) {
+	const text = 1<<20 + 65536
+	names := []string{"defaultSize", "charCodes", "alphabetLen", "mask", "pool", "poolOffset", "poolNext"}
+	for _, length := range []uint64{21, 336, 5376, mostNanoid} {
+		p, put := memory(t)
+		first := putContext(put, names, false, 2)
+		at := first + 5*8
+		counts := func(used, next uint64) { put(at-8, text+1, smi(used), smi(next)) }
+		put(text, aMap, length<<32|0xABCDEF03)
+		counts(21, min(16*length, mostNanoid))
+		found, stranger := p.nanoid(at)
+		if found.at != at || stranger != "" || p.repair(found) != nil {
+			t.Fatal(length, found, stranger)
+		}
+		if w, _ := p.words(at-8, 3); w[0] != text+1 || w[1] != smi(length) || w[2] != smi(min(16*length, mostNanoid)) {
+			t.Fatal("not all are said to be used", w)
+		}
+		counts(21, 16)
+		if found, _ := p.nanoid(at); found.kind != "" || p.repair(target{kind: kindNanoid, at: at, state: at}) == nil {
+			t.Fatal("found by a count that is not nanoid's")
+		}
+		counts(length+1, min(16*length, mostNanoid))
+		if found, _ := p.nanoid(at); found.kind != "" {
+			t.Fatal("found, though it counts more than there are")
+		}
+	}
+	p, put := memory(t)
+	at := putContext(put, []string{"a", "b", "c"}, false, 2) + 8
+	put(text, aMap, 336<<32|0xABCDEF03)
+	put(at-8, text+1, smi(42), smi(5376))
+	if found, stranger := p.nanoid(at); found.kind != "" || stranger != "a" {
+		t.Fatal("one without its names is no reason for a warning: ", found, stranger)
+	}
+}
+
 func TestSocketIO(t *testing.T) {
 	const bytesAt, arrayAt, object, shape, list, texts, yes, no = 1<<20 + 4096, 1<<20 + 65536, 2 << 20, 2<<20 + 4096, 2<<20 + 8192, 3 << 20, 1<<20 + 70000&^7, 1<<20 + 71000&^7
 	for head := 2; head <= 5; head++ { // how long the head of a list is differs

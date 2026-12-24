@@ -6,6 +6,9 @@ def private():
     return b.raw.hex()
 try: from cryptography.hazmat.primitives.asymmetric import ec # brings an OpenSSL of its own
 except ImportError: ec = None
+if "GNUTLS" in os.environ: # many programs bring it along and never use it
+    gnutls = ctypes.CDLL("libgnutls.so.30")
+    if os.environ["GNUTLS"] == "used": gnutls.gnutls_rnd(0, ctypes.create_string_buffer(16), 16)
 if os.fork() == 0: os._exit(0) # nobody asks how it ended
 late = "LATE" in os.environ
 lists = [[random.getrandbits(32) for _ in range(624)] for _ in range(0 if late else 50)]

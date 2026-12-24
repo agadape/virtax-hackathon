@@ -28,11 +28,11 @@ type target struct {
 	state   uint64   // v8-math: the generator's two words; v8-seed: what points to it; node, pools: the first cache's variable
 	form    form     // v8-math: how a number is made of the state
 	left    uint64   // v8-math: the variable that says how many numbers are left
-	was     []uint64 // v8-seed: its numbers, which proved it
-	code    span     // openssl: where its functions are
+	was     []uint64 // v8-seed, programs: its numbers, which proved it
+	code    span     // openssl, programs: where its functions are
 	keys    spans    // openssl: where the function is that makes keys
 	spent   uint64   // node, pools: what says that all of the cache is used
-	bytes   []span   // node, pools: the cache itself, where its bytes are random
+	bytes   []span   // node, pools, programs: the cache or the state itself, where its bytes are random
 	context uint64   // node, pools: the module's, or the object, as V8 points to it
 	filling uint64   // node: the variable that says that new bytes are on their way
 	ended   bool     // node: what is left of a thread that has ended
@@ -75,7 +75,7 @@ func (p *process) scan() ([]target, uint64, error) {
 		}
 		var types typeCache
 		for i, v := range b.words[:min(b.fresh+2, len(b.words))] {
-			if v == 0 || v >= 1<<32 && v != smi(64) && v != moduleName[0] {
+			if v == 0 || v >= 1<<32 && v != smi(64) && v != moduleName[0] && v != chacha0 {
 				continue
 			}
 			if i >= 2 { // what this may be the third word of
@@ -93,6 +93,8 @@ func (p *process) scan() ([]target, uint64, error) {
 					mu.Lock()
 					module = true
 					mu.Unlock()
+				case v == mostMySQL && isMySQL(w):
+					add(target{kind: kindMySQL, pid: p.pid, at: at, of: at, bytes: []span{{at, at + 16}}})
 				}
 			}
 			if i >= b.fresh {
@@ -110,6 +112,8 @@ func (p *process) scan() ([]target, uint64, error) {
 				mu.Lock()
 				caches[at-8] = true
 				mu.Unlock()
+			case v == chacha0 && p.statics.has(at) && isSQLite(w):
+				add(target{kind: kindSQLite, pid: p.pid, at: at, of: at, bytes: []span{{at + 16, at + 64}}})
 			case v < 1<<32 && p.isPythonRandom(w, &types):
 				add(target{kind: kindPython, pid: p.pid, at: at + 16, of: at})
 			}
@@ -121,8 +125,8 @@ func (p *process) scan() ([]target, uint64, error) {
 	// A copy that is out of date is no reason for doubt when another, of the same
 	// module, is as it should be.
 	doubts, proven := map[uint64]error{}, map[uint64]bool{}
-	pool := func(variable, length uint64) {
-		switch t, stranger := p.pool(variable, length); {
+	pool := func(t target, stranger string) {
+		switch {
 		case t.kind != "":
 			add(t)
 		case stranger != "":
@@ -167,18 +171,21 @@ func (p *process) scan() ([]target, uint64, error) {
 				}
 			}
 			if before != 0 {
-				pool(at-8, before)
+				pool(p.pool(at-8, before))
 			}
 			if i >= b.fresh {
 				continue
 			}
 			if after := length(1); after != 0 {
-				pool(at+8, after)
+				pool(p.pool(at+8, after))
 			}
 			if i > 0 && i+1 < len(b.words) && isSmi(b.words[i-1], math.MaxUint32) && isTagged(b.words[i+1]) && (length(2) == socketIOBytes || v == smi(math.MaxUint32)) {
 				if t, ok := p.socketIO(at); ok {
 					add(t)
 				}
+			}
+			if i > 0 && i+1 < len(b.words) && countsNanoid(b.words[i-1], v, b.words[i+1]) {
+				pool(p.nanoid(at))
 			}
 			// A context of JavaScript's globals holds, one after another, how many
 			// numbers are left, the state and the store.
@@ -342,6 +349,12 @@ func (p *process) repair(t target) error {
 			return errChanged
 		}
 		return write(t.at, append([]byte{0x70, 2, 0, 0}, fresh(624*4)...)) // index 624: make new numbers first
+	case kindRedis, kindNginx, kindPostgres, kindMySQL, kindSQLite:
+		at, b, err := p.freshPrograms(t)
+		if err != nil {
+			return err
+		}
+		return write(at, b)
 	default:
 		if !slices.ContainsFunc(p.again(t), func(a target) bool { return a.at == t.at && slices.Equal(a.bytes, t.bytes) }) {
 			return errChanged

@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"debug/elf"
 	"errors"
 	"fmt"
 	"os"
@@ -188,6 +187,7 @@ var (
 	cousinText  = regexp.MustCompile(`^OpenSSL \d+\.\d+\.\d+ \(compatible; ([\w-]+)`)
 	libreText   = regexp.MustCompile(`^LibreSSL \d+\.\d+`)
 	nodeText    = regexp.MustCompile(`^nodejs\.org/download/release/v(\d+)\.`)
+	sqliteText  = regexp.MustCompile(`^(20\d\d-\d\d-\d\d) \d\d:\d\d:\d\d [0-9a-f]{40}`)
 	goText      = []byte("\xff Go buildinf:")
 )
 
@@ -229,6 +229,14 @@ func makersIn(whole []byte) (found []maker) {
 	if m := first("nodejs.org/", nodeText); m != nil {
 		add(append([]byte("Node "), m[1]...), slices.Contains(knownNode, string(m[1])))
 	}
+	if bytes.Contains(whole, []byte("SQLite format 3\x00")) {
+		if m := first("20", sqliteText); m != nil {
+			found = append(found, maker{"SQLite of " + string(m[1]), playful})
+			if string(m[1]) >= "2022-08-17" { // since then it uses ChaCha20
+				found[len(found)-1].is = repaired
+			}
+		}
+	}
 	if bytes.Contains(whole, goText) { // its crypto/rand asks the kernel each time
 		found = append(found, maker{"Go's math/rand", playful})
 	}
@@ -244,7 +252,7 @@ var makersNamed = []struct {
 	{regexp.MustCompile(`/deno$`), maker{"Deno", secret}},
 	{regexp.MustCompile(`/libjvm\.so`), maker{"Java", secret}},
 	{regexp.MustCompile(`/libgcrypt[.-]`), maker{"libgcrypt", secret}},
-	{regexp.MustCompile(`/libgnutls[.-]`), maker{"GnuTLS", secret}},
+	{gnuTLS, maker{"GnuTLS", secret}},
 	{regexp.MustCompile(`/lib(softokn|freebl)`), maker{"NSS", secret}},
 	{regexp.MustCompile(`/lib(mbedcrypto|tfpsacrypto)[.-]`), maker{"Mbed TLS", secret}},
 	{regexp.MustCompile(`/libwolfssl[.-]`), maker{"wolfSSL", secret}},
@@ -259,22 +267,50 @@ var makersNamed = []struct {
 // quiet are programs that make no random numbers for anyone.
 var quiet = regexp.MustCompile(`/(busybox|dash|bash|sh|sleep|cat|tail|tee|tini(-static)?|dumb-init|docker-init|catatonit|gosu|su-exec)$`)
 
+// signs are what a file has that takes randomness by itself, and so may keep some.
+var signs = []string{"/dev/urandom", "/dev/random", "getrandom", "getentropy", "arc4random"}
+
+// understood are files that take randomness, and either keep nothing of it that
+// a copy could give again or keep what the agent finds.
+var understood = regexp.MustCompile(`/(ld-(musl|linux)[\w.-]*|libc\.(so\.6|musl-[\w.-]+)|libc-2[\d.]+\.so|lib(resolv|crypt|curl(-gnutls)?|systemd|udev|pam|audit|stdc\+\+|c\+\+|crypto|ssl|uuid|expat)\.so[\w.]*|mysqld|mariadbd)$|/python3\.\d+/lib-dynload/|/cryptography/hazmat/bindings/_rust`)
+
+// starting are libraries that set variables of their own before they take any
+// randomness. Many programs bring them along and never use them.
+var starting = regexp.MustCompile(`/lib(gcrypt|sasl2|k5crypto|bsd)[.-]`)
+
+// gnuTLS begins when it is loaded, but lists the generators it has made.
+var gnuTLS = regexp.MustCompile(`/libgnutls[.-]`)
+
 // library is what the agent knows of a file.
 type library struct {
-	makers []maker
-	keys   span // where OpenSSL's function is that makes keys
+	makers    []maker
+	functions map[string]span // where those are that it looks for, by name
+	variables span            // where its variables are, counted from where the file begins
+	zeros     span            // and those of them that begin as 0
+	takes     string          // the sign that it takes randomness
+	uses      bool            // OpenSSL's
+	static    bool            // it brings all its code
 }
+
+// OpenSSL's function that makes keys.
+const makesKeys = "EVP_PKEY_generate"
 
 // makers are all in the files the process runs code from.
 func (g *guard) makers(p *process) (all []maker) {
 	for i, file := range p.files {
+		from := len(all)
 		for _, n := range makersNamed {
 			if n.file.MatchString(file) {
 				all = append(all, n.maker)
 			}
 		}
-		path := fmt.Sprintf("/proc/%d/root%s", p.pid, file)
+		// The file itself, also when it is gone or out of the program's own sight.
+		path := fmt.Sprintf("/proc/%d/map_files/%x-%x", p.pid, p.code[i].from, p.code[i].to)
 		info, err := os.Stat(path)
+		if err != nil {
+			path = fmt.Sprintf("/proc/%d/root%s", p.pid, file)
+			info, err = os.Stat(path)
+		}
 		if err != nil {
 			p.unread = append(p.unread, file)
 			continue
@@ -292,10 +328,31 @@ func (g *guard) makers(p *process) (all []maker) {
 			g.libraries[key] = found
 			g.libraryMu.Unlock()
 		}
-		all = append(all, found.makers...)
-		if at, from := p.code[i], p.offsets[i]; from <= found.keys.from && found.keys.to <= from+at.to-at.from {
-			p.keys = append(p.keys, span{found.keys.from - from + at.from, found.keys.to - from + at.from})
+		in := func(s span) span {
+			return span{s.from - p.offsets[i] + p.code[i].from, s.to - p.offsets[i] + p.code[i].from}
 		}
+		if starting.MatchString(file) && p.zero(in(found.zeros)) || gnuTLS.MatchString(file) && p.empty(in(found.variables), p.code[i]) {
+			all = all[:from] // it has not begun, and so keeps nothing
+			continue
+		}
+		all = append(all, found.makers...)
+		if keys := in(found.functions[makesKeys]); keys.to > keys.from && p.code[i].has(keys.from) {
+			p.keys = append(p.keys, keys)
+		}
+		clear := understood.MatchString(file) || quiet.MatchString(file) ||
+			slices.ContainsFunc(all[from:], func(m maker) bool { return !strings.HasPrefix(m.name, "OpenSSL") })
+		for _, k := range keepers {
+			if code := in(found.functions[k.named]); k.file.MatchString(file) {
+				clear = true
+				if code.to > code.from && p.code[i].has(code.from) {
+					p.keeps = append(p.keeps, keeping{k, code, in(found.variables)})
+				}
+			}
+		}
+		if !clear && (found.takes != "" || found.uses && file == p.exe) {
+			p.unknown = append(p.unknown, filepath.Base(file))
+		}
+		p.static = p.static || found.static && file == p.exe
 	}
 	return
 }
@@ -311,25 +368,19 @@ func readLibrary(path string, size int64) (l library, err error) {
 		return l, err
 	}
 	defer syscall.Munmap(whole)
-	return library{makersIn(whole), function(whole, "EVP_PKEY_generate")}, nil
-}
-
-// function is where in a file one of its functions is that others may call.
-func function(whole []byte, name string) span {
-	f, err := elf.NewFile(bytes.NewReader(whole))
-	if err != nil {
-		return span{}
+	l.makers = makersIn(whole)
+	names := []string{makesKeys}
+	for _, k := range keepers {
+		names = append(names, k.named)
 	}
-	symbols, _ := f.DynamicSymbols()
-	for _, s := range symbols {
-		for _, part := range f.Progs {
-			if s.Name == name && part.Type == elf.PT_LOAD && part.Vaddr <= s.Value && s.Value < part.Vaddr+part.Filesz {
-				from := s.Value - part.Vaddr + part.Off
-				return span{from, from + s.Size}
-			}
+	l.functions, l.variables, l.zeros, l.static = exported(whole, names...)
+	for _, sign := range signs {
+		if l.takes == "" && bytes.Contains(whole, []byte(sign)) {
+			l.takes = sign
 		}
 	}
-	return span{}
+	l.uses = bytes.Contains(whole, []byte("RAND_bytes")) || bytes.Contains(whole, []byte("RAND_priv_bytes"))
+	return l, nil
 }
 
 // learnMakers reads the application's files ahead, so that a capture need not wait for it.
@@ -355,9 +406,9 @@ func (g *guard) judge(p *process) (knows map[string]bool, sure bool) {
 		}
 		switch m.is {
 		case secret:
-			g.refuse("process %d has %s, whose generators the agent does not know", p.pid, m.name)
+			g.refuse("process %d (%s) has %s, whose generators the agent does not know", p.pid, filepath.Base(p.exe), m.name)
 		case playful:
-			g.warn("process %d: %s is not repaired", p.pid, m.name)
+			g.warn("process %d (%s): %s is not repaired", p.pid, filepath.Base(p.exe), m.name)
 		case repaired:
 			kind, _, _ := strings.Cut(m.name, " ")
 			knows[kind] = true
@@ -369,6 +420,10 @@ func (g *guard) judge(p *process) (knows map[string]bool, sure bool) {
 	for _, file := range p.unread {
 		g.warn("process %d runs code from %s, which cannot be read", p.pid, file)
 	}
+	if len(p.unknown) > 0 {
+		slices.Sort(p.unknown)
+		g.warn("process %d (%s): the agent does not know what %s may keep of the randomness taken", p.pid, filepath.Base(p.exe), strings.Join(slices.Compact(p.unknown), ", "))
+	}
 	p.node = knows["Node"]
-	return knows, len(all) > 0 || quiet.MatchString(p.exe)
+	return knows, len(all)+len(p.unknown) > 0 || !p.static || quiet.MatchString(p.exe)
 }

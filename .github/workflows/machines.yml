@@ -24,10 +24,12 @@ jobs:
 
       - uses: ./.github/actions/virtax
 
-      - name: An image whose program brings an OpenSSL of its own
+      - name: Images whose program brings an OpenSSL of its own, or GnuTLS
         run: |
           printf 'FROM python:3.14-alpine\nRUN pip install -q cryptography\n' | docker build -q -t localhost:5000/python-cryptography:1 -
           docker push -q localhost:5000/python-cryptography:1
+          printf 'FROM python:3.14-slim\nRUN apt-get update -qq && apt-get install -yqq libgnutls30t64\n' | docker build -q -t localhost:5000/python-gnutls:1 -
+          docker push -q localhost:5000/python-gnutls:1
 
       - name: Fork real machines
         timeout-minutes: 20

@@ -43,6 +43,8 @@ const cases = [
   { name: "python3.14 late", ...python("python:3.14-alpine", LATE) },
   { name: "python3.14 keep", ...python("python:3.14-alpine"), config: { keep: ["python-random"] }, kept: ["random", "Random()"] },
   { name: "python3.14 cryptography", ...python(`${process.env.IP}:5000/python-cryptography:1`) },
+  { name: "python3.14 gnutls idle", ...python(`${process.env.IP}:5000/python-gnutls:1`, { GNUTLS: "idle" }) },
+  { name: "python3.14 gnutls used", ...python(`${process.env.IP}:5000/python-gnutls:1`, { GNUTLS: "used" }), states: ["refused"] },
   { name: "python3.12 openssl3.0", ...python("python:3.12-slim-bookworm") },
   { name: "python3.9 openssl1.1", ...python("python:3.9-slim-bullseye"), states: ["refused"] },
 ];

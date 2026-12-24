@@ -1,5 +1,6 @@
 // Uses libraries that keep random bytes ready, in the main thread and in a
-// thread for each that rarely waits, next to data that looks like theirs.
+// thread for each that rarely waits, next to data that looks like theirs. While
+// a thread is in nanoid 6 there is nothing to write, so that has one only if HOT.
 const c = require("crypto"), fs = require("fs"), { Worker, isMainThread, workerData } = require("worker_threads");
 const at = "/app/node_modules/", hash = (b) => c.createHash("sha256").update(b).digest("hex");
 const four = (make) => Array.from({ length: 4 }, make).join("");
@@ -8,6 +9,7 @@ const libraries = {
   nanoid3: () => require("nanoid3").nanoid,
   nanoid3Long: () => require("nanoid3").customAlphabet("0123456789abcdef", 40),
   nanoid5: async () => (await import("nanoid5")).nanoid,
+  nanoid6: async () => (await import("nanoid")).nanoid,
   uuid8: () => require("uuid8").v4,
   uuid11: () => { const { v7 } = require("uuid11"); return () => v7().slice(14); },
   uid: () => { const { uid } = require("uid/secure"); return () => uid(32); },
@@ -31,7 +33,7 @@ const whole = () => alike.every((same) => same()) && objects.every((o) => hash(o
   const all = {};
   for (const name of isMainThread ? Object.keys(libraries) : [me]) all[name] = await libraries[name]();
   if (isMainThread) {
-    for (const name in all) if (!process.env.CALM) new Worker(process.env.SRC, { eval: true, workerData: name });
+    for (const name in all) if (!process.env.CALM && (name !== "nanoid6" || process.env.HOT)) new Worker(process.env.SRC, { eval: true, workerData: name });
     let i = 0;
     setInterval(() => {
       const tick = i++;

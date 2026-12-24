@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"runtime"
 	"sort"
@@ -42,13 +44,17 @@ type process struct {
 	offsets    []uint64 // and where it begins there
 	made       spans    // executable and made while running
 	keys       spans    // code: OpenSSL's function that makes keys
+	statics    spans    // writable: what the files' own variables are in
+	keeps      []keeping
 	doubts     []error
 	node       bool     // it runs a Node that the agent knows
 	javascript bool     // it has V8's Math.random
 	unseeded   bool     // what seeds that in every isolate was not found for sure
 	making     string   // what it was making when it was stopped
 	strangers  []string // variables that may be a library's, with random bytes it keeps ready
+	static     bool     // it brings all its code, and nothing shows what that does
 	unread     []string // files it runs code from that cannot be read
+	unknown    []string // and those that take randomness, of which the agent does not know what they do with it
 }
 
 // errEnded is of a process that only waits for its parent to ask how it ended.
@@ -83,6 +89,10 @@ func open(pid int) (*process, error) {
 		switch {
 		case strings.HasPrefix(f[1], "rw-p"):
 			p.writable = append(p.writable, span{from, to})
+			// Those that begin as 0 are not in the file, and come right after the others.
+			if n := len(p.statics); len(f) > 5 && f[5][0] == '/' || len(f) == 5 && n > 0 && p.statics[n-1].to == from {
+				p.statics = append(p.statics, span{from, to})
+			}
 		case f[1][2] == 'x' && len(f) > 5 && f[5][0] == '/':
 			p.code = append(p.code, span{from, to})
 			p.files = append(p.files, f[5])
@@ -106,6 +116,21 @@ func (p *process) read(at uint64, n int) ([]byte, error) {
 	b := make([]byte, n)
 	_, err := p.mem.ReadAt(b, int64(at))
 	return b, err
+}
+
+// zero is whether there is something there, and nothing was ever written to it
+// but what GCC may put at its beginning when a library is loaded: six words that
+// tell where its frames are, the first of them all ones.
+func (p *process) zero(s span) bool {
+	if s.to <= s.from {
+		return false
+	}
+	b, err := p.read(s.from, int(s.to-s.from))
+	rest := bytes.TrimLeft(b, "\x00")
+	if len(rest) >= 48 && binary.LittleEndian.Uint64(rest) == math.MaxUint64 && len(b)-len(rest) <= 64 {
+		rest = rest[48:]
+	}
+	return err == nil && len(bytes.Trim(rest, "\x00")) == 0
 }
 
 func (p *process) words(at uint64, n int) ([]uint64, error) {

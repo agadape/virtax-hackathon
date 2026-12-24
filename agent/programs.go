@@ -1,0 +1,292 @@
+package main
+
+import (
+	"bytes"
+	"debug/elf"
+	"encoding/binary"
+	"math/bits"
+	"regexp"
+	"slices"
+)
+
+// Programs and libraries in C that make random values from memory of their own.
+// None of them looks whether it was copied.
+
+const (
+	kindRedis    = "redis"
+	kindNginx    = "nginx-request-id"
+	kindPostgres = "postgres-random"
+	kindMySQL    = "mysql-rand"
+	kindSQLite   = "sqlite"
+)
+
+// keeper is a function that keeps random state in variables of its file. What
+// refers to them is in its code, so that no build needs to be known.
+type keeper struct {
+	kind  string
+	file  *regexp.Regexp
+	named string // a function that others may call, which a stripped program has too: this one, or one that only comes with it
+	state uint64 // how many bytes the state has
+	made  uint64 // and how many the number near it that is 0 until it is made, if there is one
+}
+
+var keepers = []keeper{
+	// Passwords (ACL GENPASS), run ids and what a cluster signs: HMAC of a counter with a seed.
+	{kindRedis, regexp.MustCompile(`/(redis|valkey)-[\w-]+$`), "getRandomBytes", 64, 4},
+	// $request_id since 1.31: SipHash of a counter with a key.
+	{kindNginx, regexp.MustCompile(`/nginx(-debug)?$`), "ngx_siphash", 16, 8},
+	// random() since 15. What makes UUIDs and pgcrypto's bytes is OpenSSL.
+	{kindPostgres, regexp.MustCompile(`/postgres$`), "drandom", 16, 0},
+}
+
+// keeping is where a process has one.
+type keeping struct {
+	keeper
+	code      span // the function
+	variables span // its file's
+}
+
+// exported answers where in a file those of its functions are that others may
+// call, where its variables are in memory, as if that began where the file does,
+// and those of them that begin as 0, and whether it is a program that needs no
+// other file.
+func exported(whole []byte, names ...string) (functions map[string]span, variables, zeros span, static bool) {
+	functions = map[string]span{}
+	f, err := elf.NewFile(bytes.NewReader(whole))
+	if err != nil {
+		return
+	}
+	var code, data *elf.Prog
+	static = true
+	for _, part := range f.Progs {
+		switch {
+		case part.Type == elf.PT_INTERP:
+			static = false
+		case part.Type != elf.PT_LOAD:
+		case part.Flags&elf.PF_X != 0:
+			code = part
+		case part.Flags&elf.PF_W != 0:
+			data = part
+		}
+	}
+	if code == nil {
+		return
+	}
+	symbols, _ := f.DynamicSymbols()
+	for _, s := range symbols {
+		if s.Value >= code.Vaddr && s.Value < code.Vaddr+code.Filesz && slices.Contains(names, s.Name) {
+			from := s.Value - code.Vaddr + code.Off
+			functions[s.Name] = span{from, from + s.Size}
+		}
+	}
+	if data != nil {
+		from := data.Vaddr - code.Vaddr + code.Off
+		variables = span{from, from + data.Memsz}
+		zeros = span{from + data.Filesz, from + data.Memsz}
+	}
+	return
+}
+
+// refers answers which variables this code may refer to. An instruction of
+// x86-64 has the distance to one from its own end, which is up to four bytes
+// further. A few answers are chance.
+func refers(code []byte, at uint64, variables span) (all []uint64) {
+	for i := 0; i+4 <= len(code); i++ {
+		distance := uint64(int64(int32(binary.LittleEndian.Uint32(code[i:]))))
+		for _, more := range []uint64{4, 5, 8} {
+			if to := at + uint64(i) + more + distance; variables.has(to) && !slices.Contains(all, to) {
+				all = append(all, to)
+			}
+		}
+	}
+	return
+}
+
+// looksRandom is whether so few bytes can be: random ones are hardly ever 0, and
+// hardly ever the same, as those of pointers, numbers and texts often are.
+func looksRandom(b []byte) bool {
+	var times [256]int
+	different := 0
+	for _, v := range b {
+		if times[v]++; times[v] == 1 {
+			different++
+		}
+	}
+	return times[0] <= 2+len(b)/16 && different >= len(b)*5/8
+}
+
+// kept finds the state a function keeps. It has none when that is not made yet.
+func (p *process) kept(k keeping) (found *target, sure bool) {
+	if k.kind == kindNginx {
+		if k.code = p.nginxVariable(k.variables, "request_id"); k.code == (span{}) {
+			return nil, false
+		}
+	}
+	code, err := p.read(k.code.from, int(k.code.to-k.code.from))
+	if err != nil {
+		return nil, false
+	}
+	variables := refers(code, k.code.from, k.variables)
+	for _, at := range variables {
+		state, err := p.read(at, int(k.state))
+		if err != nil || at%8 != 0 {
+			continue
+		}
+		made, unmade := k.made == 0, k.made == 0
+		for _, near := range variables {
+			if k.made == 0 || near%k.made != 0 || near+256 < at || near > at+256 || at <= near && near < at+k.state {
+				continue
+			}
+			number := make([]byte, 8)
+			p.mem.ReadAt(number[:k.made], int64(near))
+			switch n := binary.LittleEndian.Uint64(number); {
+			case n == 0:
+				unmade = true
+			case n < 1<<48:
+				made = true
+			}
+		}
+		switch {
+		case made && looksRandom(state):
+			if found != nil && at < found.at+k.state && found.at < at+k.state { // a part of the same
+				at = min(at, found.at)
+			} else if found != nil {
+				return nil, false
+			}
+			was, _ := p.words(at, int(k.state/8))
+			found, sure = &target{kind: k.kind, pid: p.pid, at: at, of: at, was: was, code: k.code, bytes: []span{{at, at + k.state}}}, true
+		case unmade && !slices.ContainsFunc(state, func(b byte) bool { return b != 0 }):
+			sure = true
+		}
+	}
+	return
+}
+
+// nginxVariable is the code of the function that makes one of nginx's variables,
+// by the table that has their names. How long it is the table does not say.
+func (p *process) nginxVariable(variables span, name string) span {
+	w, _ := p.words(variables.from&^7, int(variables.to-variables.from)/8)
+	for i := 0; i+3 < len(w); i++ { // the name's length and text, what sets it, what gets it
+		if w[i] == uint64(len(name)) && w[i+1] != 0 && p.code.has(w[i+3]) {
+			if text, err := p.read(w[i+1], len(name)); err == nil && string(text) == name {
+				return span{w[i+3], w[i+3] + 400}
+			}
+		}
+	}
+	return span{}
+}
+
+// MySQL and MariaDB: RAND(), of each connection and one for all that seeds them,
+// from which MariaDB takes the challenge of a login too. It is struct
+// rand_struct: two seeds, and what they stay below, as an integer and as a double.
+const (
+	mostMySQL       = 0x3FFFFFFF
+	mostMySQLDouble = 0x41CFFFFFFF800000
+)
+
+func isMySQL(w []uint64) bool {
+	return len(w) > 3 && w[2] == mostMySQL && w[3] == mostMySQLDouble && w[0] < mostMySQL && w[1] < mostMySQL && w[0]|w[1] != 0
+}
+
+// SQLite since 3.40: randomblob(), random() and the names of its files come from
+// ChaCha20. A struct has what it was given, and next to it what it gave for that,
+// of which some is left. It proves itself: only the same function gives the same.
+const (
+	chacha0 = 0x3320646e61707865 // "expand 32-byte k"
+	chacha1 = 0x6b20657479622d32
+)
+
+func isSQLite(w []uint64) bool {
+	return len(w) > 16 && w[0] == chacha0 && w[1] == chacha1 && byte(w[16]) <= 64 && slices.Equal(chacha(w[:8]), w[8:16])
+}
+
+// chacha is ChaCha20's block for this input.
+func chacha(in []uint64) []uint64 {
+	var x [16]uint32
+	for i := range x {
+		x[i] = uint32(in[i/2] >> (i % 2 * 32))
+	}
+	start := x
+	quarter := func(a, b, c, d int) {
+		x[a] += x[b]
+		x[d] = bits.RotateLeft32(x[d]^x[a], 16)
+		x[c] += x[d]
+		x[b] = bits.RotateLeft32(x[b]^x[c], 12)
+		x[a] += x[b]
+		x[d] = bits.RotateLeft32(x[d]^x[a], 8)
+		x[c] += x[d]
+		x[b] = bits.RotateLeft32(x[b]^x[c], 7)
+	}
+	for range 10 {
+		for i := range 4 {
+			quarter(i, 4+i, 8+i, 12+i)
+		}
+		for i := range 4 {
+			quarter(i, 4+(i+1)%4, 8+(i+2)%4, 12+(i+3)%4)
+		}
+	}
+	out := make([]uint64, 8)
+	for i := range x {
+		out[i/2] |= uint64(x[i]+start[i]) << (i % 2 * 32)
+	}
+	return out
+}
+
+// freshPrograms is what to write over a state of these kinds, and where. It is
+// right at any moment: what a function has in hand is then half old and half new.
+func (p *process) freshPrograms(t target) (at uint64, b []byte, err error) {
+	w, err := p.words(t.at, max(len(t.was), 17))
+	if err != nil {
+		return 0, nil, err
+	}
+	switch t.kind {
+	case kindMySQL:
+		if !isMySQL(w) {
+			return 0, nil, errChanged
+		}
+		seeds := fresh(8)
+		for i := range 2 {
+			b = binary.LittleEndian.AppendUint64(b, 1+uint64(binary.LittleEndian.Uint32(seeds[4*i:]))%(mostMySQL-1))
+		}
+	case kindSQLite:
+		if !isSQLite(w) {
+			return 0, nil, errChanged
+		}
+		counter := w[6] << 32 >> 32
+		for i, v := range fresh(48) {
+			w[2+i/8] = w[2+i/8]&^(0xFF<<(i%8*8)) | uint64(v)<<(i%8*8)
+		}
+		w[6] = w[6]>>32<<32 | counter
+		for _, v := range append(w[:8:8], chacha(w[:8])...) {
+			b = binary.LittleEndian.AppendUint64(b, v)
+		}
+	default:
+		if !slices.Equal(w[:len(t.was)], t.was) {
+			return 0, nil, errChanged
+		}
+		b = fresh(len(t.was) * 8)
+	}
+	return t.at, b, nil
+}
+
+// empty is whether the list of its generators that GnuTLS has since 3.8, one for
+// each thread that ever asked, is there and has none. It is Gnulib's linked list
+// with a table: how to use it, its functions, the table, the first and the last
+// one, which are the list's own when there are none, and how many there are.
+func (p *process) empty(variables, code span) (found bool) {
+	w, _ := p.words(variables.from&^7, int(variables.to-variables.from)/8)
+	for _, list := range w {
+		if list%8 != 0 || !p.writable.has(list) || variables.has(list) {
+			continue
+		}
+		l, err := p.words(list, 13)
+		if err != nil || !variables.has(l[0]) || !code.has(l[3]) || l[4]&0xff > 1 || l[9] == 0 || l[10] == 0 {
+			continue
+		}
+		if own := list + 7*8; l[9] != own || l[10] != own || l[12] != 0 {
+			return false
+		}
+		found = true
+	}
+	return
+}

@@ -150,7 +150,7 @@ func (p *process) uses(threads []thread, found []target) (use string) {
 				// Copies would go on from the same half: RSA keys that have one of their two
 				// primes in common give both away.
 				p.making = "a key was being made"
-			case t.kind == kindOpenSSL && slices.ContainsFunc(places, t.code.has):
+			case t.code != span{} && slices.ContainsFunc(places, t.code.has):
 				use = "random bytes were being made"
 			case t.kind == kindV8 && p.refills(t, stack):
 				use = "Math.random was about to make its next numbers"
@@ -172,6 +172,9 @@ func (p *process) uses(threads []thread, found []target) (use string) {
 		// Bytes that are on their way count from the first on as soon as they are there.
 		filling := !t.ended && p.isTrue(t.filling)
 		found[i].live = named[t.context] || filling
+		if t.kind == kindNanoid && found[i].live {
+			use = "nanoid was making ids"
+		}
 		if t.kind == kindSocketIO { // an object may be in a register only
 			found[i].live = !t.ended && computing
 			if filling { // to where nobody can see them yet

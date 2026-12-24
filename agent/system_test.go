@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -18,18 +19,20 @@ func TestMakersIn(t *testing.T) {
 		"https://nodejs.org/download/release/v26.1.0/":           {"Node 26", repaired},
 		"unofficial-builds.nodejs.org/download/release/v27.0.0/": {"Node 27", secret},
 		"\xff Go buildinf:\x08\x02":                              {"Go's math/rand", playful},
+		"SQLite format 3\x002025-07-30 19:33:53 4d8adfb30e03f9cf27f800a2c1ba3c48fb4ca1b08b0f5ed59a4d5ecbf45e20a3": {"SQLite of 2025-07-30", repaired},
+		"SQLite format 3\x002020-12-01 16:14:00 a26b6597e3ae272231b96f9982c3bcc17ddec2f2b6eb4df06a224b91089falt1": {"SQLite of 2020-12-01", playful},
 	} {
 		found := makersIn([]byte("needs OpenSSL 3 or OpenSSL later\x00" + text + "\x00"))
 		if len(found) != 1 || found[0] != want {
 			t.Errorf("%q: %v", text, found)
 		}
 	}
-	if found := makersIn([]byte("OpenSSL is not here, nor LibreSSL ")); len(found) != 0 {
+	if found := makersIn([]byte("OpenSSL is not here, nor LibreSSL, nor what writes SQLite format 3\x00 in 2025-07-30 19:33:53 ")); len(found) != 0 {
 		t.Error(found)
 	}
 }
 
-func TestFunction(t *testing.T) {
+func TestExported(t *testing.T) {
 	files, _ := filepath.Glob("/usr/lib/*/libcrypto.so.3")
 	if len(files) == 0 {
 		t.Skip("there is no OpenSSL here")
@@ -38,10 +41,42 @@ func TestFunction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if at := function(whole, "EVP_PKEY_generate"); at.to < at.from+100 || at.to > uint64(len(whole)) {
+	functions, variables, zeros, _ := exported(whole, makesKeys, "nothing")
+	if at := functions[makesKeys]; at.to < at.from+100 || at.to > uint64(len(whole)) {
 		t.Error("the function that makes keys was not found: ", at)
 	}
-	if function(whole, "nothing") != (span{}) || function([]byte("no program"), "nothing") != (span{}) {
+	if variables.from <= functions[makesKeys].to || variables.to <= variables.from {
+		t.Error("its variables were not found: ", variables)
+	}
+	if zeros.from <= variables.from || zeros.to != variables.to || zeros.to <= zeros.from {
+		t.Error("those that begin as 0 were not found: ", zeros)
+	}
+	if functions["nothing"] != (span{}) {
 		t.Error("found what is not there")
+	}
+	if functions, _, _, _ := exported([]byte("no program"), makesKeys); len(functions) != 0 {
+		t.Error("found a function in no program")
+	}
+}
+
+func TestZero(t *testing.T) {
+	p, put := memory(t)
+	const at = 1 << 20
+	bss := span{at + 4, at + 1024}
+	if !p.zero(bss) || p.zero(span{at, at}) {
+		t.Error("what was never written to is not taken for that")
+	}
+	put(at+32, math.MaxUint64, 0, 0, at+4096, 0x7f8, 0)
+	if !p.zero(bss) {
+		t.Error("what GCC writes is taken for the library's")
+	}
+	put(at+80, 1)
+	if p.zero(bss) {
+		t.Error("what the library writes is not seen")
+	}
+	put(at+80, 0)
+	put(at+32, 1)
+	if p.zero(bss) {
+		t.Error("what the library writes at the beginning is not seen")
 	}
 }

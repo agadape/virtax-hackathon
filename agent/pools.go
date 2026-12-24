@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -22,6 +23,17 @@ var pools = []struct {
 	{"ws", "randomPool", "randomPoolPointer", 8192}, // these two mask what a client sends
 	{"undici", "buffer", "bufIdx", 8192},
 }
+
+// nodeOwn are Node's own variables of that shape, which nodeCaches finds.
+var nodeOwn = []string{"randomCache", "asyncRandomCache", "uuidData"}
+
+// kindNanoid is nanoid since 6. It keeps no bytes but the characters it made of
+// them, in one text, of which it counts how many are used, and how many it takes
+// next: 16 times as many, up to mostNanoid.
+const (
+	kindNanoid = "nanoid 6"
+	mostNanoid = 1 << 15
+)
 
 // kindSocketIO is base64id, which names the sessions of socket.io. It keeps its
 // bytes in an object, with these properties in this order.
@@ -77,6 +89,38 @@ func (p *process) pool(at, length uint64) (t target, stranger string) {
 			p.variables(at, func(name string) bool { stranger = name; return name != "" })
 		}
 	}
+	if slices.Contains(nodeOwn, stranger) {
+		stranger = ""
+	}
+	return
+}
+
+// countsNanoid is whether these may be nanoid's text, how much of it is used and
+// how much it takes next.
+func countsNanoid(pool, used, next uint64) bool {
+	return isTagged(pool) && isSmi(used, mostNanoid) && isSmi(next, mostNanoid) && next>>32%16 == 0 && used <= next && next != 0
+}
+
+// nanoid finds the count, by what is next to it. The ids given out may be parts
+// of the text, which must stay as it is. So only the count can be written, and
+// not under a thread that has it in hand.
+func (p *process) nanoid(at uint64) (t target, stranger string) {
+	w, err := p.words(at-8, 3)
+	if err != nil || !countsNanoid(w[0], w[1], w[2]) {
+		return
+	}
+	text, err := p.words(w[0]-1, 2)
+	length := text[1] >> 32
+	if err != nil || !isTagged(text[0]) || w[2] != smi(min(16*length, mostNanoid)) || !isSmi(w[1], length) {
+		return
+	}
+	context, variables := p.variables(at-8, func(name string) bool { return plain(name) == "pool" })
+	for name, slot := range variables {
+		if slot == at && plain(name) == "poolOffset" {
+			return target{kind: kindNanoid, pid: p.pid, at: at, of: w[0], state: at, spent: smi(length), context: context + 1}, ""
+		}
+	}
+	p.variables(at-8, func(name string) bool { stranger = name; return name != "" })
 	return
 }
 
@@ -116,6 +160,9 @@ func (p *process) again(t target) (found []target) {
 		if found, ok := p.socketIO(t.state); ok {
 			return []target{found}
 		}
+	case kindNanoid:
+		found, _ := p.nanoid(t.state)
+		return []target{found}
 	default:
 		if len(t.bytes) == 1 {
 			found, _ := p.pool(t.state, t.bytes[0].to-t.bytes[0].from)

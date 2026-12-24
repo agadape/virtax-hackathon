@@ -26,7 +26,7 @@ const (
 
 type config struct {
 	Strict bool     `json:"strict"` // refuse where the agent would only warn
-	Keep   []string `json:"keep"`   // "v8-math", "python-random": left as they were copied
+	Keep   []string `json:"keep"`   // "v8-math", "python-random", "mysql-rand", "postgres-random": left as they were copied
 }
 
 // report is what the agent did, for the host and for people.
@@ -176,6 +176,13 @@ func (g *guard) look(deadline time.Time) (wait time.Duration) {
 		}
 		knows, sure := g.judge(p)
 		targets, read, err := p.scan()
+		for _, k := range p.keeps {
+			if t, sure := p.kept(k); t != nil {
+				targets = append(targets, *t)
+			} else if !sure {
+				g.warn("process %d (%s): the agent did not find what %s keeps", pid, filepath.Base(p.exe), k.kind)
+			}
+		}
 		use := p.inUse(targets)
 		p.mem.Close()
 		if err != nil {
@@ -246,7 +253,7 @@ func (g *guard) keeps(kind string) bool {
 	if kind == kindSeed {
 		kind = kindV8
 	}
-	return (kind == kindV8 || kind == kindPython) && slices.Contains(g.config.Keep, kind)
+	return slices.Contains([]string{kindV8, kindPython, kindMySQL, kindPostgres}, kind) && slices.Contains(g.config.Keep, kind)
 }
 
 // afterFork runs in the copy: nothing of the application has run yet.
