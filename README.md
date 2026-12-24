@@ -150,7 +150,7 @@ vx disk wait "$BOOT"
 M=$(vx machine create "$BOOT" --name app --service forkaudit --wait --json | jq -r .id)
 ```
 
-The image is for x86-64, and nothing is in it but the agent. It was built from the tag [`v1.0.0`](https://github.com/agadape/virtax-hackathon/tree/v1.0.0) by [this run](https://github.com/agadape/virtax-hackathon/actions/runs/51610109459), and a number is never given twice. It was added in this way to a cluster that had none, and [the whole proof](https://github.com/agadape/virtax-hackathon/actions/runs/51610910207/job/159522645060) ran with it. To build it yourself instead, for a registry that your workers can reach:
+The image is for x86-64, and nothing is in it but the agent. It was built from the tag [`v1.0.0`](https://github.com/agadape/virtax-hackathon/tree/v1.0.0) by [this run](https://github.com/agadape/virtax-hackathon/actions/runs/51610109459), and a number is never given twice. It was [added in this way](https://github.com/agadape/virtax-hackathon/actions/runs/51611534930) to a cluster that had none, and [the whole proof](https://github.com/agadape/virtax-hackathon/actions/runs/51610910207/job/159522645060) ran with it. To build it yourself instead, for a registry that your workers can reach:
 
 ```
 docker run --rm -v "$PWD/agent:/src" -w /src -e CGO_ENABLED=0 golang:1.25 go build -trimpath -ldflags=-s -buildvcs=false -o agent .
