@@ -1,6 +1,6 @@
 # forkaudit
 
-virtax can copy a running machine in a fraction of a second. Every copy gets the same memory, and with it the same state of each random number generator in it. So copies go on to make the same "random" values: passwords, login tokens, keys.
+virtax can copy a running machine in a fraction of a second. Every copy gets the same memory, and with it the same state of each random number generator in it. So copies go on to make the same "random" values: passwords, login tokens, keys. Going back to an earlier point is a copy too: the machine then gives out once more the tokens that it has given to others since.
 
 forkaudit is a guest service for virtax that repairs this in programs as they are, without a change to them. It holds the application still while virtax takes the snapshot, finds the generators in its memory, and gives every copy fresh state before anything of the application runs there. Where it cannot, it says so, or does not let the copy run.
 
