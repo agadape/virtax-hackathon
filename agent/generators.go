@@ -112,8 +112,16 @@ func (p *process) scan() ([]target, uint64, error) {
 				mu.Lock()
 				caches[at-8] = true
 				mu.Unlock()
-			case v == chacha0 && p.statics.has(at) && isSQLite(w):
-				add(target{kind: kindSQLite, pid: p.pid, at: at, of: at, bytes: []span{{at + 16, at + 64}}})
+			case v == chacha0 && p.statics.has(at) && len(w) > 16 && w[1] == chacha1:
+				if isSQLite(w) {
+					add(target{kind: kindSQLite, pid: p.pid, at: at, of: at, bytes: []span{{at + 16, at + 64}}})
+					break
+				}
+				if makesSQLite(w) {
+					mu.Lock()
+					p.chacha = true
+					mu.Unlock()
+				}
 			case v < 1<<32 && p.isPythonRandom(w, &types):
 				add(target{kind: kindPython, pid: p.pid, at: at + 16, of: at})
 			}

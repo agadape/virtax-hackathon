@@ -51,6 +51,7 @@ type process struct {
 	javascript bool     // it has V8's Math.random
 	unseeded   bool     // what seeds that in every isolate was not found for sure
 	making     string   // what it was making when it was stopped
+	chacha     bool     // it was making the next bytes of SQLite's ChaCha20
 	strangers  []string // variables that may be a library's, with random bytes it keeps ready
 	static     bool     // it brings all its code, and nothing shows what that does
 	unread     []string // files it runs code from that cannot be read

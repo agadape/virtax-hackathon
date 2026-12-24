@@ -256,6 +256,7 @@ var makersNamed = []struct {
 	{regexp.MustCompile(`/lib(softokn|freebl)`), maker{"NSS", secret}},
 	{regexp.MustCompile(`/lib(mbedcrypto|tfpsacrypto)[.-]`), maker{"Mbed TLS", secret}},
 	{regexp.MustCompile(`/libwolfssl[.-]`), maker{"wolfSSL", secret}},
+	{regexp.MustCompile(`/mongo[ds]$`), maker{"MongoDB's SecureRandom", secret}},
 	{regexp.MustCompile(`/numpy/random/`), maker{"numpy.random", playful}},
 	{regexp.MustCompile(`/libruby[.-]|/ruby[\d.]*$`), maker{"Ruby's Random", playful}},
 	{regexp.MustCompile(`/(lib)?php[\d.]*(-fpm|-cgi|\.so)?$`), maker{"PHP's mt_rand", playful}},

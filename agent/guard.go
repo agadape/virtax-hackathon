@@ -184,6 +184,9 @@ func (g *guard) look(deadline time.Time) (wait time.Duration) {
 			}
 		}
 		use := p.inUse(targets)
+		if use == "" && p.chacha {
+			use = "SQLite was making random bytes"
+		}
 		p.mem.Close()
 		if err != nil {
 			g.refuse("process %d was not read whole: %v", pid, err)

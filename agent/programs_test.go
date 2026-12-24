@@ -52,6 +52,27 @@ func TestSQLite(t *testing.T) {
 	}
 }
 
+func TestMakesSQLite(t *testing.T) {
+	state := func(counter uint64) []uint64 {
+		return []uint64{chacha0, chacha1, 11, 12, 13, 14, 15<<32 | counter, 16}
+	}
+	is := func(s, out []uint64) bool { return makesSQLite(append(append(slices.Clone(s), out...), 64)) }
+	if !is(state(7), chacha(state(6))) {
+		t.Error("it had only counted on, and that was not seen")
+	}
+	part := append(chacha(state(7))[:3:3], chacha(state(6))[3:]...)
+	part[3] = part[3]>>32<<32 | chacha(state(7))[3]<<32>>32
+	if !is(state(7), part) {
+		t.Error("it had written a part, and that was not seen")
+	}
+	if !is(state(1), make([]uint64, 8)) {
+		t.Error("it had never written any, and that was not seen")
+	}
+	if is(state(9), chacha(state(6))) || is([]uint64{chacha0, chacha1, 0, 0, 0, 0, 0, 0}, make([]uint64, 8)) {
+		t.Error("another's ChaCha20 is taken for SQLite's")
+	}
+}
+
 func TestMySQL(t *testing.T) {
 	p, put := memory(t)
 	const at = 1<<20 + 512

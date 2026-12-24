@@ -200,6 +200,27 @@ func isSQLite(w []uint64) bool {
 	return len(w) > 16 && w[0] == chacha0 && w[1] == chacha1 && byte(w[16]) <= 64 && slices.Equal(chacha(w[:8]), w[8:16])
 }
 
+// makesSQLite is whether SQLite was stopped after it counted on and before it had
+// written all it gives for that: then the rest is still from the count before.
+func makesSQLite(w []uint64) bool {
+	if len(w) <= 16 || w[0] != chacha0 || w[1] != chacha1 || w[2]|w[3]|w[4]|w[5] == 0 || byte(w[16]) > 64 {
+		return false
+	}
+	in := slices.Clone(w[:8])
+	now := chacha(in)
+	in[6] = in[6]>>32<<32 | uint64(uint32(in[6])-1)
+	before, first := chacha(in), make([]uint64, 8)
+	mixed := func(old []uint64) bool {
+		for i := range 16 {
+			if v, half := uint32(w[8+i/2]>>(i%2*32)), i%2*32; v != uint32(now[i/2]>>half) && v != uint32(old[i/2]>>half) {
+				return false
+			}
+		}
+		return true
+	}
+	return mixed(before) || mixed(first)
+}
+
 // chacha is ChaCha20's block for this input.
 func chacha(in []uint64) []uint64 {
 	var x [16]uint32
