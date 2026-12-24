@@ -234,7 +234,7 @@ What I did not find anywhere is a tool that does it from outside, for programs t
 
 Everything here was written during the hackathon, from 22 December 2026 on. The agent uses only Go's standard library, and the host tool only virtax's SDK.
 
-On the way I found a bug in virtax, that two disks made at the same time can leave an image unusable, and reported it with a script that shows it: [boxd-sh/virtax#1944](https://github.com/boxd-sh/virtax/issues/1944).
+On the way I found a bug in virtax, that two disks made at the same time can leave an image unusable, and reported it with a script that shows it: [boxd-sh/virtax#1944](https://github.com/boxd-sh/virtax/issues/1944). It was fixed the same day in [#1947](https://github.com/boxd-sh/virtax/pull/1947), which will be in virtax 0.1.20.
 
 ## What is where
 
@@ -242,6 +242,5 @@ On the way I found a bug in virtax, that two disks made at the same time can lea
 - `cli/`: the host tool. `check.js` is the comparison, `popular.js` how to ask each of the 18 programs.
 - `test/` and `.github/workflows/`: the tests above.
 - `setup.sh`, `prove.sh`: a cluster from nothing, and the proof.
-- `spikes/`: experiments from the first day, before there was an agent.
 
 The license is [MIT](LICENSE).

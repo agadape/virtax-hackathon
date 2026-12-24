@@ -3,7 +3,6 @@
 node_modules/
 target/
 .claude/
-spikes/mend/mend
 agent/agent
 node_modules/
 cli/package-lock.json
