@@ -6,6 +6,10 @@ import { compare, values } from "./compare.js";
 import { SERVICE, capture, fork, report, start, within } from "./guard.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// How many seconds an answer may take. A big program can be slow for a while after a
+// snapshot, in the copies and in the machine itself, with the agent and without:
+// Directus once took twelve.
+const LONG = 40;
 
 /** Keeps the last lines of a machine's program: once that ends, virtax stops the machine and tells them no more. */
 async function listen(client, machine, signal, lines) {
@@ -20,8 +24,9 @@ export async function check(client, { image, command, env = {}, ask, guarded, fo
   let point;
   const keep = async (machine) => { made.push(await machine); return machine; };
   const answer = async (machine) => {
-    const { code, output, errors } = await within(30, `'${ask}'`, client.machine.exec(machine, ["sh", "-c", ask], { timeout: 10 }));
-    if (code !== 0) throw new Error(`'${ask}' ended with ${code}: ${Buffer.from(errors)}`);
+    const began = Date.now();
+    const { code, output, errors } = await within(LONG + 20, `'${ask}'`, client.machine.exec(machine, ["sh", "-c", ask], { timeout: LONG }));
+    if (code !== 0) throw new Error(Date.now() - began < LONG * 1000 ? `'${ask}' ended with ${code}: ${Buffer.from(errors)}` : `'${ask}' had no answer after ${LONG} seconds`);
     return values(Buffer.from(output).toString());
   };
   const ready = async (machine) => {
