@@ -46,45 +46,55 @@ type keeping struct {
 	variables span // its file's
 }
 
-// exported answers where in a file those of its functions are that others may
-// call, where its variables are in memory, as if that began where the file does,
-// and those of them that begin as 0, and whether it is a program that needs no
-// other file.
-func exported(whole []byte, names ...string) (functions map[string]span, variables, zeros span, static bool) {
+// part is a part of a file that is code: where it begins there, how long it is,
+// and how much further than there the file wants it to be.
+type part struct{ from, size, more uint64 }
+
+// exported finds in a file the functions of these names that others may call,
+// where its variables are and which of them begin as 0, all as the file counts
+// addresses, and where its code is, of which there may be several parts. And it
+// answers whether the file needs no other.
+func exported(whole []byte, names ...string) (functions map[string]span, variables, zeros span, code []part, static bool) {
 	functions = map[string]span{}
 	f, err := elf.NewFile(bytes.NewReader(whole))
 	if err != nil {
 		return
 	}
-	var code, data *elf.Prog
 	static = true
-	for _, part := range f.Progs {
+	for _, p := range f.Progs {
 		switch {
-		case part.Type == elf.PT_INTERP:
+		case p.Type == elf.PT_INTERP:
 			static = false
-		case part.Type != elf.PT_LOAD:
-		case part.Flags&elf.PF_X != 0:
-			code = part
-		case part.Flags&elf.PF_W != 0:
-			data = part
+		case p.Type != elf.PT_LOAD:
+		case p.Flags&elf.PF_X != 0:
+			code = append(code, part{p.Off, p.Filesz, p.Vaddr - p.Off})
+		case p.Flags&elf.PF_W != 0:
+			variables = span{p.Vaddr, p.Vaddr + p.Memsz}
+			zeros = span{p.Vaddr + p.Filesz, p.Vaddr + p.Memsz}
 		}
-	}
-	if code == nil {
-		return
 	}
 	symbols, _ := f.DynamicSymbols()
 	for _, s := range symbols {
-		if s.Value >= code.Vaddr && s.Value < code.Vaddr+code.Filesz && slices.Contains(names, s.Name) {
-			from := s.Value - code.Vaddr + code.Off
-			functions[s.Name] = span{from, from + s.Size}
+		if slices.Contains(names, s.Name) && slices.ContainsFunc(code, func(c part) bool {
+			return span{c.from, c.from + c.size}.has(s.Value - c.more)
+		}) {
+			functions[s.Name] = span{s.Value, s.Value + s.Size}
 		}
 	}
-	if data != nil {
-		from := data.Vaddr - code.Vaddr + code.Off
-		variables = span{from, from + data.Memsz}
-		zeros = span{from + data.Filesz, from + data.Memsz}
-	}
 	return
+}
+
+// moved is how much further than the file wants it everything is, when what is
+// at this offset in it is at this address. Two parts may share a page of the
+// file: a mapping that begins with it is of the later one.
+func (l library) moved(offset, at uint64) uint64 {
+	more := uint64(0)
+	for _, c := range l.code {
+		if c.from&^(page-1) <= offset && offset < c.from+c.size {
+			more = c.more
+		}
+	}
+	return at - offset - more
 }
 
 // refers answers which variables this code may refer to. An instruction of

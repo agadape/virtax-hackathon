@@ -7,7 +7,7 @@ import { capture, fork, report, start } from "../cli/guard.js";
 
 const client = await connect();
 const network = await client.network.get(process.env.NET);
-const [nodeApp, keysApp, startApp, pyApp] = ["app.js", "keys.js", "start.js", "app.py"].map((name) => readFileSync(new URL(name, import.meta.url), "utf8"));
+const [nodeApp, keysApp, startApp, pyApp, pyKeys] = ["app.js", "keys.js", "start.js", "app.py", "keys.py"].map((name) => readFileSync(new URL(name, import.meta.url), "utf8"));
 // The machine outlives the program, so that a program that died can be asked why.
 const keep = (run) => ["sh", "-c", `${run} 2>/tmp/errors; echo "ended with $?" >>/tmp/errors; sleep 9999`];
 const from = (image) => (image.includes("/") ? image : `docker.io/library/${image}`);
@@ -32,17 +32,22 @@ const cases = [
   { name: "node24", ...node("node:24-alpine") },
   { name: "node24 late", ...node("node:24-alpine", LATE) },
   { name: "node24 starting", ...node("node:24-alpine", { SRC: startApp }) },
+  { name: "node24 keys", ...node("node:24-alpine", { SRC: keysApp }) },
   { name: "node22", ...node("node:22-alpine") },
   { name: "node22 late", ...node("node:22-alpine", LATE) },
+  { name: "node22 keys", ...node("node:22-alpine", { SRC: keysApp }) },
   { name: "node20", ...node("node:20-alpine") },
   { name: "node20 late", ...node("node:20-alpine", LATE) },
   { name: "node20 starting", ...node("node:20-alpine", { SRC: startApp }) },
   { name: "node20 keys", ...node("node:20-alpine", { SRC: keysApp }) },
+  { name: "node20 keys sync", ...node("node:20-alpine", { SRC: keysApp, SYNC: "1" }) },
   { name: "python3.15", ...python("python:3.15-slim") },
   { name: "python3.14", ...python("python:3.14-alpine") },
   { name: "python3.14 late", ...python("python:3.14-alpine", LATE) },
   { name: "python3.14 keep", ...python("python:3.14-alpine"), config: { keep: ["python-random"] }, kept: ["random", "Random()"] },
   { name: "python3.14 cryptography", ...python(`${process.env.IP}:5000/python-cryptography:1`) },
+  { name: "python3.14 keys", ...python("python:3.14-slim", { SRC: pyKeys }) },
+  { name: "python3.14 cryptography keys", ...python(`${process.env.IP}:5000/python-cryptography:1`, { SRC: pyKeys }) },
   { name: "python3.14 gnutls idle", ...python(`${process.env.IP}:5000/python-gnutls:1`, { GNUTLS: "idle" }) },
   { name: "python3.14 gnutls used", ...python(`${process.env.IP}:5000/python-gnutls:1`, { GNUTLS: "used" }), states: ["refused"] },
   { name: "python3.12 openssl3.0", ...python("python:3.12-slim-bookworm") },
@@ -117,7 +122,7 @@ async function test(t, say, made) {
   let caught = 0;
   runs.forEach((r, i) => r.slice(before.length).forEach((l) => {
     const [label, value, tick] = l.split(" "), kind = label.split(".").slice(1).join(".");
-    if (kind === "begins") return;
+    if (kind === "begins" || kind === "made") return;
     if (kind === "data") { if (value !== "whole") problems.push(`${label} is broken in ${i}`); return; }
     if (begun.has(tickOf(label, tick))) { caught++; return; }
     const k = (kinds[label] ??= { kind, values: 0, copied: 0 }); k.values++;

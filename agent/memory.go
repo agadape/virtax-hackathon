@@ -33,7 +33,15 @@ func (s spans) of(a uint64) (span, bool) {
 
 func (s spans) has(a uint64) bool { _, ok := s.of(a); return ok }
 
+// nature is what the files that a process runs tell of it, whatever it does.
+type nature struct {
+	node    bool  // it runs a Node that the agent knows
+	keys    spans // code: OpenSSL's functions that make keys
+	unnamed spans // code: files with an OpenSSL in them that do not name those
+}
+
 type process struct {
+	nature
 	pid        int
 	inside     uint32 // the pid the program itself sees
 	mem        *os.File
@@ -43,11 +51,9 @@ type process struct {
 	files      []string // which file each part of the code is from
 	offsets    []uint64 // and where it begins there
 	made       spans    // executable and made while running
-	keys       spans    // code: OpenSSL's function that makes keys
 	statics    spans    // writable: what the files' own variables are in
 	keeps      []keeping
 	doubts     []error
-	node       bool     // it runs a Node that the agent knows
 	javascript bool     // it has V8's Math.random
 	unseeded   bool     // what seeds that in every isolate was not found for sure
 	making     string   // what it was making when it was stopped

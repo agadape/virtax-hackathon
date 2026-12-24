@@ -3,13 +3,29 @@ package main
 import (
 	"flag"
 	"fmt"
+	"io"
 	"math/rand/v2"
+	"os"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 )
 
 var soak = flag.Duration("soak", 0, "stop, scan, repair and let go the programs in other containers for so long")
+
+// makesKey asks what a program said last whether it makes RSA keys, and one now.
+func makesKey(pid int) (makes, now bool) {
+	f, err := os.Open(fmt.Sprintf("/proc/%d/root/tmp/ticks", pid))
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	f.Seek(-2000, io.SeekEnd)
+	b, _ := io.ReadAll(f)
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	return strings.Contains(string(b), ".rsaKey "), strings.Contains(lines[len(lines)-1], ".begins ")
+}
 
 // TestSoak does to real programs, without any copy, all that the agent does to
 // one in a copy, many times. It must find the same each time, they must not
@@ -20,7 +36,7 @@ func TestSoak(t *testing.T) {
 	}
 	g := &guard{libraries: map[string]library{}}
 	numbers := regexp.MustCompile(`process \d+|at [0-9a-f]+`)
-	seen, rounds, refused, looks, live, lost := map[string]int{}, 0, 0, 0, 0, 0
+	seen, rounds, refused, looks, live, lost, held, amid := map[string]int{}, 0, 0, 0, 0, 0, 0, 0
 	var freeze, scan, repair, longest float64
 	type place struct {
 		pid  int
@@ -56,6 +72,14 @@ func TestSoak(t *testing.T) {
 		start := time.Now()
 		g.hold(start.Add(hookBudget))
 		if g.report.State == "held" {
+			for pid := range g.busy {
+				if makes, now := makesKey(pid); makes {
+					held++
+					if now {
+						amid++
+					}
+				}
+			}
 			tests := 0 // each may take 50 ms
 			each(func(of place, now [2]uint64) {
 				old, known := before[of]
@@ -95,11 +119,14 @@ func TestSoak(t *testing.T) {
 		time.Sleep(time.Duration(rand.IntN(40)) * time.Millisecond)
 	}
 	n := float64(rounds)
+	if held > 0 {
+		fmt.Printf("SOAK it was held %d times, %d of them while a key was being made\n", held, amid)
+	}
 	fmt.Printf("SOAK %d rounds, %d refused, %d repairs lost, %d under a thread in the module, %.1f looks each; on average freeze %.1f ms, scan %.1f ms, repair %.1f ms; longest %.1f ms\n", rounds, refused, lost, live, float64(looks)/n, freeze/n, scan/n, repair/n, longest)
 	for what, times := range seen {
 		fmt.Printf("SOAK %5d x %s\n", times, what)
 	}
-	if refused+lost > 0 {
+	if refused+lost > 0 || amid*10 > held { // another thread takes a moment to begin with a key, and to say that it is made
 		t.Fail()
 	}
 }

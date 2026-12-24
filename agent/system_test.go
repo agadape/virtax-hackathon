@@ -41,20 +41,26 @@ func TestExported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	functions, variables, zeros, _ := exported(whole, makesKeys, "nothing")
-	if at := functions[makesKeys]; at.to < at.from+100 || at.to > uint64(len(whole)) {
+	functions, variables, zeros, code, _ := exported(whole, "nothing", makesKeys[0])
+	if at := functions[makesKeys[0]]; at.to < at.from+100 {
 		t.Error("the function that makes keys was not found: ", at)
 	}
-	if variables.from <= functions[makesKeys].to || variables.to <= variables.from {
+	if variables.from <= functions[makesKeys[0]].to || variables.to <= variables.from {
 		t.Error("its variables were not found: ", variables)
 	}
 	if zeros.from <= variables.from || zeros.to != variables.to || zeros.to <= zeros.from {
 		t.Error("those that begin as 0 were not found: ", zeros)
 	}
+	if all, _, _, _, _ := exported(whole, makesKeys...); len(all) != len(makesKeys) {
+		t.Error("of those that make keys only these were found: ", all)
+	}
 	if functions["nothing"] != (span{}) {
 		t.Error("found what is not there")
 	}
-	if functions, _, _, _ := exported([]byte("no program"), makesKeys); len(functions) != 0 {
+	if len(code) != 1 || code[0].from+code[0].size > uint64(len(whole)) {
+		t.Error("its code was not found: ", code)
+	}
+	if functions, _, _, _, _ := exported([]byte("no program"), makesKeys...); len(functions) != 0 {
 		t.Error("found a function in no program")
 	}
 }
@@ -78,5 +84,16 @@ func TestZero(t *testing.T) {
 	put(at+32, 1)
 	if p.zero(bss) {
 		t.Error("what the library writes at the beginning is not seen")
+	}
+}
+
+// Node 20 and 24 have two parts that are code, each of them moved further.
+func TestMoved(t *testing.T) {
+	l := library{code: []part{{0x1000, 0x2345, 0x400000}, {0x3345, 0x5000, 0x401000}}}
+	const by = 0x7f0000000000
+	for _, c := range []struct{ offset, wants uint64 }{{0x1000, 0x401000}, {0x2000, 0x402000}, {0x3000, 0x404000}, {0x5000, 0x406000}} {
+		if got := l.moved(c.offset, by+c.wants); got != by {
+			t.Errorf("what is at %x of the file was moved by %x", c.offset, got)
+		}
 	}
 }

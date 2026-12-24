@@ -18,15 +18,20 @@ import (
 // thread is where one was stopped.
 type thread struct {
 	sp, pc    uint64
-	computing bool // in no system call, or in the one that gets random bytes
+	computing bool // in no system call, or in one that is over at once
 }
 
 var (
 	// The system calls that wait for events. Whoever is in one of them is in the
 	// middle of nothing.
 	waits = map[string][]string{"amd64": {"232", "281", "441"}, "arm64": {"22", "441"}}[runtime.GOARCH]
-	// The one that gets random bytes from the kernel.
-	getrandom = map[string]string{"amd64": "318", "arm64": "278"}[runtime.GOARCH]
+	// Those that wait for nobody, and that whoever computes makes in between: for
+	// random bytes, which OpenSSL also asks its process id for, for memory, and for
+	// the time. One in a hundred looks at a thread that makes a key finds it there.
+	brief = map[string][]string{ // getrandom, getpid, gettid, brk, mmap, mprotect, munmap, mremap, madvise, sched_yield, clock_gettime
+		"amd64": {"318", "39", "186", "12", "9", "10", "11", "25", "28", "24", "228"},
+		"arm64": {"278", "172", "178", "214", "222", "226", "215", "216", "233", "124", "113"},
+	}[runtime.GOARCH]
 )
 
 // threads are those that may be in the middle of something. It answers also
@@ -48,13 +53,13 @@ func (p *process) threads() (all []thread, sure bool) {
 		}
 		sp, _ := strconv.ParseUint(f[len(f)-2], 0, 64)
 		pc, _ := strconv.ParseUint(f[len(f)-1], 0, 64)
-		all = append(all, thread{sp, pc, f[0] == "-1" || f[0] == getrandom})
+		all = append(all, thread{sp, pc, f[0] == "-1" || slices.Contains(brief, f[0])})
 	}
 	return
 }
 
 // stands is what is on a thread's stack, and the places in code from which it and
-// the functions that called each other go on. A program with V8 keeps frame
+// the functions that called each other go on. Node, as its V8, keeps frame
 // pointers: a frame begins with where its caller's begins, and the place to
 // return to is next. What calls that have returned left there looks the same.
 // So the lowest frame, and those before its caller's, may be in use or not. From
@@ -72,7 +77,7 @@ func (p *process) stands(t thread) (stack, places []uint64) {
 	// How many frames there are from each word on, if one begins there, and where
 	// the last is. The most lead to where the thread began.
 	frames, last, most := make([]int, n+1), make([]int, n+1), n
-	for i := n - 2; i >= 0 && len(p.made) > 0; i-- {
+	for i := n - 2; i >= 0 && p.node; i-- {
 		if w := stack[i]; w%8 != 0 || w <= t.sp+uint64(i)*8 || w >= in.to || !isCode(stack[i+1]) {
 			continue
 		}
@@ -111,7 +116,7 @@ func (p *process) stands(t thread) (stack, places []uint64) {
 // that another moment is better, or sets p.making when nothing else will do. And
 // it marks the caches of Node's that a thread may be using.
 func (p *process) inUse(found []target) string {
-	if len(found) == 0 {
+	if len(found)+len(p.keys)+len(p.unnamed) == 0 {
 		return ""
 	}
 	threads, sure := p.threads()
@@ -143,13 +148,20 @@ func (p *process) uses(threads []thread, found []target) (use string) {
 				pages[span{max(from, made.from), min(from+v8Page, made.to)}] = true
 			}
 		}
+		switch {
+		case !thread.computing:
+		case slices.ContainsFunc(places, p.keys.has) || !p.node && slices.ContainsFunc(stack, p.keys.has):
+			// Copies would go on from the same half: RSA keys that have one of their two
+			// primes in common give both away. What multiplies has kilobytes of numbers on
+			// the stack, and without frames nothing tells which words are places. So there
+			// any may be one: to wait once too often is better than to miss one.
+			p.making = "a key was being made"
+		case slices.ContainsFunc(places, p.unnamed.has):
+			use = "an OpenSSL was at work, maybe on a key,"
+		}
 		for _, t := range found {
 			switch {
 			case !thread.computing:
-			case t.kind == kindOpenSSL && slices.ContainsFunc(places, t.keys.has):
-				// Copies would go on from the same half: RSA keys that have one of their two
-				// primes in common give both away.
-				p.making = "a key was being made"
 			case t.code != span{} && slices.ContainsFunc(places, t.code.has):
 				use = "random bytes were being made"
 			case t.kind == kindV8 && p.refills(t, stack):

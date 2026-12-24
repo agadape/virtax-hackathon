@@ -7,7 +7,7 @@ on:
       long: { description: "How long for each program", default: "2m" }
   push:
     branches: [main]
-    paths: ["agent/**", "cli/**", "test/app.js", "test/plain.js", "test/hot.js", "test/keys.js", "test/pools.js", "test/libraries.Dockerfile", "test/start.js", "test/app.py", "test/programs.sh", "test/soak.sh", ".github/workflows/soak.yml"]
+    paths: ["agent/**", "cli/**", "test/app.js", "test/plain.js", "test/hot.js", "test/keys.*", "test/pools.js", "test/libraries.Dockerfile", "test/start.js", "test/app.py", "test/programs.sh", "test/soak.sh", ".github/workflows/soak.yml"]
 permissions:
   contents: read
 concurrency:
@@ -52,7 +52,15 @@ jobs:
           - { image: "node:24-alpine", program: hot.js }
           - { image: "node:26-alpine", program: hot.js }
           - { image: "node:20-alpine", program: keys.js }
+          - { image: "node:22-alpine", program: keys.js }
+          - { image: "node:24-alpine", program: keys.js }
           - { image: "node:26-alpine", program: keys.js }
+          - { image: "node:24-slim", program: keys.js }
+          - { image: "node:20-alpine", program: keys.js, how: SYNC=1 }
+          - { image: "node:26-alpine", program: keys.js, how: SYNC=1 }
+          - { image: "python:3.14-alpine", program: keys.py }
+          - { image: "python:3.14-slim", program: keys.py }
+          - { image: python-cryptography, program: keys.py }
           - { image: "node:20-alpine", program: pools.js }
           - { image: "node:22-alpine", program: pools.js }
           - { image: "node:24-alpine", program: pools.js }

@@ -28,7 +28,7 @@ fi
 docker exec app cat /tmp/ticks | awk '
   { kind = $1; sub(/^[^.]*\./, "", kind) }
   kind == "data" { if ($2 != "whole") broken++; next }
-  kind == "begins" { next }
+  kind == "begins" || kind == "made" { next }
   { n++; if (seen[kind " " $2]++) twice[kind]++ }
   END {
     printf "SOAK %d values, data broken %d times", n, broken

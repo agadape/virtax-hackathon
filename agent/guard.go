@@ -58,7 +58,8 @@ type guard struct {
 	id     string // the machine's generation id before the snapshot
 	holds  int    // how many times it was held
 	held   []target
-	forked bool // this memory was copied since it was held
+	busy   map[int]nature // by pid, of those where a thread may be at a bad moment
+	forked bool           // this memory was copied since it was held
 
 	libraryMu sync.Mutex
 	libraries map[string]library // by file
@@ -128,9 +129,10 @@ func (g *guard) hold(deadline time.Time) {
 				break
 			}
 			again, wait = false, soon
-			for pid, targets := range held {
+			for pid, nature := range g.busy {
 				if p, err := open(pid); err == nil {
-					again = p.inUse(targets) != "" || p.making != "" || again
+					p.nature = nature
+					again = p.inUse(held[pid]) != "" || p.making != "" || again
 					p.mem.Close()
 				}
 			}
@@ -151,7 +153,7 @@ func (g *guard) byProcess() map[int][]target {
 // let it go on when it came at a bad moment, and another would do.
 func (g *guard) look(deadline time.Time) (wait time.Duration) {
 	g.report = report{State: "held", Found: map[string]int{}}
-	g.held = nil
+	g.held, g.busy = nil, map[int]nature{}
 	mark, err := lastKernelMessage()
 	if err != nil {
 		g.refuse("the kernel log cannot be read: %v", err)
@@ -184,6 +186,9 @@ func (g *guard) look(deadline time.Time) (wait time.Duration) {
 			}
 		}
 		use := p.inUse(targets)
+		if len(targets)+len(p.keys)+len(p.unnamed) > 0 {
+			g.busy[pid] = p.nature
+		}
 		if use == "" && p.chacha {
 			use = "SQLite was making random bytes"
 		}

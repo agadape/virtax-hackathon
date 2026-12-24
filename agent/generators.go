@@ -30,7 +30,6 @@ type target struct {
 	left    uint64   // v8-math: the variable that says how many numbers are left
 	was     []uint64 // v8-seed, programs: its numbers, which proved it
 	code    span     // openssl, programs: where its functions are
-	keys    spans    // openssl: where the function is that makes keys
 	spent   uint64   // node, pools: what says that all of the cache is used
 	bytes   []span   // node, pools, programs: the cache or the state itself, where its bytes are random
 	context uint64   // node, pools: the module's, or the object, as V8 points to it
@@ -83,7 +82,7 @@ func (p *process) scan() ([]target, uint64, error) {
 				switch w := b.words[i-2:]; {
 				case v == 1<<16 && p.isDRBG(w) && p.drbgCode(at) != span{}:
 					if w[10] != 0 {
-						add(target{kind: kindOpenSSL, pid: p.pid, at: at, of: at, code: p.drbgCode(at), keys: p.keys})
+						add(target{kind: kindOpenSSL, pid: p.pid, at: at, of: at, code: p.drbgCode(at)})
 						break
 					}
 					mu.Lock()

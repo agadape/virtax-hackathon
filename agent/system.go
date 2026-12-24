@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -285,16 +286,25 @@ var gnuTLS = regexp.MustCompile(`/libgnutls[.-]`)
 // library is what the agent knows of a file.
 type library struct {
 	makers    []maker
+	code      []part          // which parts of it are code
 	functions map[string]span // where those are that it looks for, by name
-	variables span            // where its variables are, counted from where the file begins
+	variables span            // where its variables are
 	zeros     span            // and those of them that begin as 0
 	takes     string          // the sign that it takes randomness
 	uses      bool            // OpenSSL's
+	unnamed   bool            // it has an OpenSSL in it, and does not name what makes keys
 	static    bool            // it brings all its code
 }
 
-// OpenSSL's function that makes keys.
-const makesKeys = "EVP_PKEY_generate"
+// makesKeys are OpenSSL's functions that make keys, or the primes for them. Each
+// calls the next, but a compiler may put a copy of one into another: in Node 20
+// to 24 EVP_PKEY_keygen never calls EVP_PKEY_generate.
+var makesKeys = []string{
+	"EVP_PKEY_generate", "EVP_PKEY_keygen", "EVP_PKEY_Q_keygen", "RSA_generate_key_ex", "RSA_generate_multi_prime_key",
+	"EC_KEY_generate_key", "DH_generate_key", "BN_generate_prime_ex", "BN_generate_prime_ex2",
+}
+
+func isOpenSSL(m maker) bool { return strings.HasPrefix(m.name, "OpenSSL") }
 
 // makers are all in the files the process runs code from.
 func (g *guard) makers(p *process) (all []maker) {
@@ -329,19 +339,23 @@ func (g *guard) makers(p *process) (all []maker) {
 			g.libraries[key] = found
 			g.libraryMu.Unlock()
 		}
-		in := func(s span) span {
-			return span{s.from - p.offsets[i] + p.code[i].from, s.to - p.offsets[i] + p.code[i].from}
-		}
+		by := found.moved(p.offsets[i], p.code[i].from)
+		in := func(s span) span { return span{s.from + by, s.to + by} }
 		if starting.MatchString(file) && p.zero(in(found.zeros)) || gnuTLS.MatchString(file) && p.empty(in(found.variables), p.code[i]) {
 			all = all[:from] // it has not begun, and so keeps nothing
 			continue
 		}
 		all = append(all, found.makers...)
-		if keys := in(found.functions[makesKeys]); keys.to > keys.from && p.code[i].has(keys.from) {
-			p.keys = append(p.keys, keys)
+		for _, name := range makesKeys {
+			if keys := in(found.functions[name]); keys.to > keys.from && p.code[i].has(keys.from) {
+				p.keys = append(p.keys, keys)
+			}
+		}
+		if found.unnamed {
+			p.unnamed = append(p.unnamed, p.code[i])
 		}
 		clear := understood.MatchString(file) || quiet.MatchString(file) ||
-			slices.ContainsFunc(all[from:], func(m maker) bool { return !strings.HasPrefix(m.name, "OpenSSL") })
+			slices.ContainsFunc(all[from:], func(m maker) bool { return !isOpenSSL(m) })
 		for _, k := range keepers {
 			if code := in(found.functions[k.named]); k.file.MatchString(file) {
 				clear = true
@@ -355,6 +369,7 @@ func (g *guard) makers(p *process) (all []maker) {
 		}
 		p.static = p.static || found.static && file == p.exe
 	}
+	slices.SortFunc(p.keys, func(a, b span) int { return cmp.Compare(a.from, b.from) })
 	return
 }
 
@@ -370,17 +385,19 @@ func readLibrary(path string, size int64) (l library, err error) {
 	}
 	defer syscall.Munmap(whole)
 	l.makers = makersIn(whole)
-	names := []string{makesKeys}
+	names := slices.Clone(makesKeys)
 	for _, k := range keepers {
 		names = append(names, k.named)
 	}
-	l.functions, l.variables, l.zeros, l.static = exported(whole, names...)
+	l.functions, l.variables, l.zeros, l.code, l.static = exported(whole, names...)
 	for _, sign := range signs {
 		if l.takes == "" && bytes.Contains(whole, []byte(sign)) {
 			l.takes = sign
 		}
 	}
 	l.uses = bytes.Contains(whole, []byte("RAND_bytes")) || bytes.Contains(whole, []byte("RAND_priv_bytes"))
+	_, named := l.functions[makesKeys[0]]
+	l.unnamed = !named && bytes.Contains(whole, []byte("CTR-DRBG")) && slices.ContainsFunc(l.makers, isOpenSSL)
 	return l, nil
 }
 
