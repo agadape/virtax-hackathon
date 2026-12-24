@@ -32,13 +32,13 @@ jobs:
       - name: Check
         timeout-minutes: 20
         run: |
-          . spikes/lib.sh
+          . ~/virtax/env
           node test/check.mjs "${{ matrix.only }}"
 
       - name: Check a program and a question of one's own
         if: contains(matrix.only, 'node:24')
         run: |
-          . spikes/lib.sh
+          . ~/virtax/env
           node cli/forkaudit.js check node:24-alpine --ask 'wget -qO- 127.0.0.1:3000/login' \
             --command 'node -e "require(\"http\").createServer((_, a) => a.end(\"your session is \" + require(\"crypto\").randomUUID())).listen(3000)"' | tee told
           grep -E "after is +COPIED +its own" told

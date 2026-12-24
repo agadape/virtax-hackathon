@@ -31,6 +31,7 @@ test("counters and dates say nothing", () => {
 test("an answer is JSON or words", () => {
   assert.deepEqual([...values('{"a":{"b":1},"c":["x"]}')], [["a.b", "1"], ["c.0", "x"]]);
   assert.deepEqual([...values("token abc\n")], [["after a value", "token"], ["after token", "abc"]]);
+  assert.deepEqual([...values("abc\n")], [["answer", "abc"]]);
   assert.equal(values('0{"sid":"IUeNPpLy_ltV1dGxAAAA","upgrades":["websocket"]}').get("after sid"), "IUeNPpLy_ltV1dGxAAAA");
 });
 

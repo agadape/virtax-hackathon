@@ -34,6 +34,6 @@ jobs:
       - name: Fork real machines
         timeout-minutes: 20
         run: |
-          . spikes/lib.sh
+          . ~/virtax/env
           ln -s ../cli/node_modules test/node_modules
           node test/machines.mjs "${{ matrix.only }}" "${{ inputs.again || 1 }}"

@@ -9,6 +9,7 @@ export function values(answer) {
   };
   try { walk(JSON.parse(answer), ""); } catch {
     const words = answer.split(/[^\w+/=~.-]+/).filter(Boolean), times = {};
+    if (words.length === 1) return found.set("answer", words[0]);
     words.forEach((word, i) => {
       const name = `after ${i && !random(words[i - 1]) ? words[i - 1] : "a value"}`, n = (times[name] = (times[name] ?? 0) + 1);
       found.set(n > 1 ? `${name} (${n})` : name, word);

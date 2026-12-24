@@ -1,24 +1,23 @@
 // One Redis is copied into two, one for Alice and one for Bob. Each copy makes a
 // password of its own with ACL GENPASS. Then Alice tries hers on Bob's Redis.
 // Once with virtax alone, once with forkaudit in the machine.
-// usage: node demo/redis.mjs    (NET is the id of a network, as in `vx network create`)
+// usage: node cli/demo/redis.js
+import { fileURLToPath } from "node:url";
 import { GiB, connect } from "virtax";
-import { SERVICE, capture, fork, report, start } from "../cli/guard.js";
+import { SERVICE, capture, fork, report, start } from "../guard.js";
 
-const client = await connect();
-const network = await client.network.get(process.env.NET);
-const devices = () => [client.machine.device.net({ name: "eth0", network })];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const run = async (machine, command) => {
-  const { output, errors } = await client.machine.exec(machine, ["sh", "-c", command], { timeout: 10 });
-  return Buffer.from(output.length ? output : errors).toString().trim();
-};
 // What the owner of a new copy does first.
 const setUp = (name) => `p=$(redis-cli acl genpass); redis-cli mset owner ${name} secret "${name}'s own data" >/dev/null
   redis-cli acl setuser owner on ">$p" '~*' '+@all' >/dev/null; redis-cli acl setuser default off >/dev/null; echo $p`;
 
-async function twins(guarded) {
+async function twins(client, network, guarded) {
   const made = [];
+  const devices = () => [client.machine.device.net({ name: "eth0", network })];
+  const run = async (machine, command) => {
+    const { output, errors } = await client.machine.exec(machine, ["sh", "-c", command], { timeout: 10 });
+    return Buffer.from(output.length ? output : errors).toString().trim();
+  };
   const keep = async (machine) => { made.push(await machine); return machine; };
   try {
     console.log(`\n${guarded ? "With forkaudit" : "virtax alone"}`);
@@ -39,7 +38,17 @@ async function twins(guarded) {
   }
 }
 
-const alone = await twins(false), guarded = await twins(true);
-const fine = alone.same && alone.read && !guarded.same && !guarded.read;
-console.log(fine ? "\nThe same password in both copies without forkaudit, and one of its own in each with it." : "\nThis is not what was expected.");
-process.exit(fine ? 0 : 1);
+/** Whether Alice reads what is Bob's with virtax alone, and does not with the agent. */
+export async function redis(client) {
+  const given = process.env.NET, network = given ? await client.network.get(given) : await client.network.create({ name: "forkaudit demo" });
+  try {
+    const alone = await twins(client, network, false), guarded = await twins(client, network, true);
+    const fine = alone.same && alone.read && !guarded.same && !guarded.read;
+    console.log(fine ? "\nThe same password in both copies without forkaudit, and one of its own in each with it." : "\nThis is not what was expected.");
+    return fine;
+  } finally {
+    if (!given) await client.network.remove(network).catch(() => {});
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) process.exit((await redis(await connect())) ? 0 : 1);

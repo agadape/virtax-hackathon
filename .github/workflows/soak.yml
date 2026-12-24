@@ -20,7 +20,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Agent
-        run: docker run --rm -v "$PWD/agent:/src" -w /src -e CGO_ENABLED=0 golang:1.25 sh -c 'gofmt -d . ; go vet . && go test -v . && test -z "$(gofmt -l .)"'
+        run: |
+          for wait in 5 15 45 0; do docker pull -q golang:1.25 && break; sleep $wait; done # its registry sometimes refuses
+          docker run --rm -v "$PWD/agent:/src" -w /src -e CGO_ENABLED=0 golang:1.25 sh -c 'gofmt -d . ; go vet . && go test -v . && test -z "$(gofmt -l .)"'
       - name: Checker
         run: cd cli && node --test
 
@@ -83,7 +85,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build
-        run: docker run --rm -v "$PWD/agent:/src" -w /src -e CGO_ENABLED=0 golang:1.25 go test -c -o soak.test .
+        run: |
+          for wait in 5 15 45 0; do docker pull -q golang:1.25 && break; sleep $wait; done # its registry sometimes refuses
+          docker run --rm -v "$PWD/agent:/src" -w /src -e CGO_ENABLED=0 golang:1.25 go test -c -o soak.test .
       - if: matrix.image == 'python-cryptography'
         run: printf 'FROM python:3.14-alpine\nRUN pip install -q cryptography\n' | docker build -q -t python-cryptography -
       - if: matrix.program == 'pools.js'

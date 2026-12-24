@@ -24,7 +24,7 @@ jobs:
       - uses: ./.github/actions/virtax
       - name: Check
         run: |
-          . spikes/lib.sh
+          . ~/virtax/env
           node cli/forkaudit.js check ${{ matrix.images }} | tee told || true # what is copied is told, and fails nothing here
           { echo '```'; cat told; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
           for image in ${{ matrix.images }}; do grep -q "^$image " told; done
@@ -37,6 +37,5 @@ jobs:
       - uses: ./.github/actions/virtax
       - name: Log in to one copy of a Redis with the password of the other
         run: |
-          . spikes/lib.sh
-          ln -s ../cli/node_modules demo/node_modules
-          node demo/redis.mjs
+          . ~/virtax/env
+          node cli/demo/redis.js

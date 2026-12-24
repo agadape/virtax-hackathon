@@ -1,0 +1,25 @@
+# ./prove.sh on a computer that has nothing yet. To try it on a program of your own,
+# fork this repository, choose "Run workflow" and give an image.
+name: prove
+on:
+  workflow_dispatch:
+    inputs:
+      image: { description: "An image of your own (empty: the whole proof)", default: "" }
+      ask: { description: "What to run in it to get a random value, unless the program is known", default: "" }
+      command: { description: "How to start it, unless the image says so", default: "" }
+permissions:
+  contents: read
+
+jobs:
+  prove:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - env: { IMAGE: "${{ inputs.image }}", ASK: "${{ inputs.ask }}", COMMAND: "${{ inputs.command }}" }
+        run: |
+          set -o pipefail
+          ./setup.sh
+          ./prove.sh ${IMAGE:+"$IMAGE"} ${ASK:+--ask "$ASK"} ${COMMAND:+--command "$COMMAND"} 2>&1 | tee told && code=0 || code=$?
+          { echo '```'; cat told; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+          exit $code
