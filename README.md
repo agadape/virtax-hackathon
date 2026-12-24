@@ -209,7 +209,7 @@ In the 35 of those cases that have the agent:
 | in a copy, to wait for the kernel | 3 ms | 4 ms |
 | in a copy, to repair | 50 ms | 367 ms |
 
-After that the agent only looks once a second which files the application has loaded. Directus answered a login in 694 ms with the agent and in 688 ms without (medians of 1,799 logins after a snapshot, on [eight runners](https://github.com/agadape/virtax-hackathon/actions/runs/51495299348), with commit `d85056f`).
+After that the agent only looks once a second which files the application has loaded. Directus answered a login in 677 ms with the agent and in 672 ms without (medians of 1,916 logins after a snapshot, on [eight runners](https://github.com/agadape/virtax-hackathon/actions/runs/51604073937)). The first logins in the source after a snapshot took 715 ms and 669 ms.
 
 The real cost is in the source. virtax alone pauses it too, for a small program usually less than a tenth of a second. With forkaudit it stands still from before the agent looks through its memory until the snapshot is taken: 0.2 s in the median of those 35 cases, 1.7 s with 2 GB of memory in use and 3.3 s with 4 GB. The snapshot need not be saved for that, only taken.
 
