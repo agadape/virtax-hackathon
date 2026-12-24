@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        only: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["node:20,node:22", "node:24,node:26-alpine", "node:26-slim,python:3.12", "python:3.14,golang", "bun,libraries"]') }}
+        only: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["node:20,node:22", "node:24,node:26-alpine", "node:26-slim,python:3.12", "python:3.14,golang", "bun,libraries", "random-debian,random-alpine"]') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -28,6 +28,14 @@ jobs:
         run: |
           docker build --progress plain -t localhost:5000/libraries:1 -f test/libraries.Dockerfile test
           docker push -q localhost:5000/libraries:1
+
+      - name: Images of a program in C and one in C++
+        if: contains(matrix.only, 'random')
+        run: |
+          for base in debian:trixie-slim alpine:3.23; do
+            docker build --progress plain --build-arg base=$base -t localhost:5000/random-${base%%:*}:1 -f test/random.Dockerfile test
+            docker push -q localhost:5000/random-${base%%:*}:1
+          done
 
       - name: Check
         timeout-minutes: 20

@@ -13,7 +13,18 @@ again() { for wait in 5 15 45 0; do "$@" && return; [ $wait = 0 ] || sleep $wait
 
 [ -f ~/virtax/env ] && { echo "~/virtax/env is there: this computer has its cluster already"; exit; }
 sudo modprobe kvm_intel 2>/dev/null || sudo modprobe kvm_amd 2>/dev/null || true
-[ -e /dev/kvm ] || { echo "there is no /dev/kvm: this computer cannot run virtual machines"; exit 1; }
+fits() { "$@" || { echo "$why" >&2; exit 1; }; }
+why="this is no x86-64 computer, and the agent was never tried on another" fits [ "$(uname -m)" = x86_64 ]
+why="there is no /dev/kvm: this computer cannot run virtual machines" fits [ -e /dev/kvm ]
+# virtax keeps 20 GB of the disk free. With less its storage only waits, and a
+# machine that is made never starts and never says why.
+room() { df --output=avail -BG /var/lib | tr -dc 0-9; }
+if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ "$(room)" -lt 32 ]; then # a small one, thrown away after this
+  for tools in /usr/local/lib/android /usr/share/{dotnet,swift,miniconda} /usr/local/.ghcup /opt/{ghc,microsoft,google} /opt/hostedtoolcache/{CodeQL,PyPy,go}; do sudo rm -rf "$tools" & done; wait
+fi
+why="only $(room) GB of the disk with /var/lib are free, and this needs 32: virtax leaves 20 of them free" fits [ "$(room)" -ge 32 ]
+memory=$(awk '/^MemTotal/ { print int($2 / 1e6 + 0.5) }' /proc/meminfo)
+why="this computer has $memory GB of memory, and needs 8 to run a machine and its copies" fits [ "$memory" -ge 8 ]
 if [ -z "${CI:-}" ]; then
   read -rp "This installs virtax $VIRTAX_VERSION on this computer and changes its network settings. Go on? [y/N] " answer || true
   [[ ${answer:-} == [yY]* ]] || exit 1

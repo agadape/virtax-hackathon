@@ -7,23 +7,6 @@ async function ask(client, machine, method) {
 }
 
 export const report = (client, machine) => ask(client, machine, "Report");
-export const release = (client, machine) => ask(client, machine, "Release");
-
-/**
- * Captures a machine and lets it go on once the snapshot is whole: virtax says
- * nothing sooner, and a program let go before it would be copied while running.
- */
-export async function capture(client, machine, options = {}, whileHeld = async () => {}) {
-  const began = performance.now();
-  let point;
-  try {
-    point = await client.machine.capture(machine, options, { wait: true });
-    await whileHeld();
-  } finally {
-    var after = await release(client, machine);
-  }
-  return { point, heldMs: Math.round(performance.now() - began), source: after };
-}
 
 /** Makes a machine and answers with it once it runs. */
 export async function start(client, options) {

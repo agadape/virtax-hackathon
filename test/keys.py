@@ -19,7 +19,7 @@ def modulus(key):
 ticks = os.open("/tmp/ticks", os.O_CREAT | os.O_WRONLY | os.O_APPEND)
 n = 0
 while True:
-    begins, made = f"main.begins - {n}\n".encode(), f"main.made - {n}\n".encode()
+    begins, made = f"main.begins {int(time.time() * 1000)} {n}\n".encode(), f"main.made - {n}\n".encode()
     os.write(ticks, begins)
     key = make()
     os.write(ticks, made)

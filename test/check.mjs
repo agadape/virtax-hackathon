@@ -13,6 +13,10 @@ const cases = [
   { image: "oven/bun:1-alpine", copied: ["Math.random"], state: "refused" },
   { image: `${process.env.IP}:5000/libraries:1`, ask: `node -e 'fetch("http://127.0.0.1:8080").then(async (a) => console.log(await a.text()))'`,
     copied: ["nanoid 3", "nanoid 5", "nanoid 6", "uuid 8 v4", "uuid 11 v4", "uuid 11 v7", "uuid 14 v7", "uid", "socket.io session"], state: "protected" },
+  ...["debian", "alpine"].flatMap((on) => [
+    { image: `${process.env.IP}:5000/random-${on}:1`, ask: "cat /tmp/values", copied: ["after random", "after rand", "after lrand48"], state: "protected" },
+    { image: `${process.env.IP}:5000/random-${on}:1`, ask: "cat /tmp/values", command: "exec twister", copied: ["after twister"], state: "partial", left: ["after twister"] },
+  ]),
 ];
 
 const cli = fileURLToPath(new URL("../cli/forkaudit.js", import.meta.url));
@@ -25,8 +29,8 @@ const run = (...given) => new Promise((done) => {
 
 const only = process.argv[2]?.split(",").filter(Boolean) ?? [];
 let failed = 0;
-for (const { image, ask, copied, own = [], state, left = [] } of cases.filter((c) => !only.length || only.some((o) => c.image.includes(o)))) {
-  const began = Date.now(), { code, said } = await run(image, ...(ask ? ["--ask", ask] : []));
+for (const { image, ask, command, copied, own = [], state, left = [] } of cases.filter((c) => !only.length || only.some((o) => c.image.includes(o)))) {
+  const began = Date.now(), { code, said } = await run(image, ...(ask ? ["--ask", ask] : []), ...(command ? ["--command", command] : []));
   const problems = [], must = (fine, what) => fine || problems.push(what);
   try {
     const found = JSON.parse(said), { alone, guarded } = found;

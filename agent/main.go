@@ -13,6 +13,7 @@ import (
 	"os"
 	"runtime/debug"
 	"strings"
+	"time"
 )
 
 // firstString is the first length-delimited field of a protobuf message:
@@ -59,14 +60,12 @@ func (g *guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		switch moment {
 		case 0:
-			g.beforeCapture()
+			g.safely(g.beforeCapture)
 		case 1:
-			g.afterFork()
+			g.safely(g.afterFork)
 		case 2:
-			g.afterWake()
+			g.safely(g.afterWake)
 		}
-	case "Release":
-		answer, _ = json.Marshal(g.release("the host asked"))
 	case "Report":
 		answer, _ = json.Marshal(g.now())
 	default:
@@ -100,14 +99,23 @@ func main() {
 		log.SetFlags(0)
 		debug.SetCrashOutput(console, debug.CrashOptions{})
 	}
+	os.WriteFile("/proc/self/oom_score_adj", []byte("-1000"), 0) // when memory runs out, the agent is the last to go
+	g := &guard{report: report{State: "idle"}, libraries: map[string]library{}}
+	g.mu.Lock() // whoever calls waits until the agent has recalled what was before
 	path := os.Args[len(os.Args)-1]
 	os.Remove(path)
 	listener, err := net.Listen("unix", path)
 	if err != nil {
 		panic(err)
 	}
-	g := &guard{report: report{State: "idle"}, libraries: map[string]library{}}
-	go g.learnMakers()
+	g.recall()
+	g.mu.Unlock()
+	go func() {
+		for ; ; time.Sleep(time.Second) {
+			g.keepUp()
+			g.learnMakers()
+		}
+	}()
 	protocols := new(http.Protocols)
 	protocols.SetUnencryptedHTTP2(true)
 	panic((&http.Server{Handler: g, Protocols: protocols}).Serve(listener))

@@ -3,12 +3,13 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -90,10 +91,12 @@ func freeze(deadline time.Time) ([]int, error) {
 	return nil, errors.New("it did not come to rest in time")
 }
 
+var kmsg = "/dev/kmsg" // a test has a file of its own
+
 // kernelLog calls visit with the sequence number and text of each message of
 // the kernel's own. What a program writes there is marked as a program's.
 func kernelLog(visit func(sequence uint64, text []byte)) error {
-	fd, err := syscall.Open("/dev/kmsg", syscall.O_RDONLY|syscall.O_NONBLOCK, 0)
+	fd, err := syscall.Open(kmsg, syscall.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return err
 	}
@@ -148,25 +151,6 @@ func waitForReseed(mark uint64, deadline time.Time) error {
 		}
 		time.Sleep(500 * time.Microsecond)
 	}
-}
-
-// generation is the id virtax gives a machine's memory, and changes in a copy
-// before any of its processors runs: 16 bytes at a fixed place on x86-64
-// (worker/vmm/src/vm/arch/x86_64/layout.rs). Empty when it cannot be read.
-func generation() string {
-	if runtime.GOARCH != "amd64" {
-		return ""
-	}
-	f, err := os.Open("/dev/mem")
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	id := make([]byte, 16)
-	if _, err := f.ReadAt(id, 0xd1000); err != nil || bytes.Equal(id, make([]byte, 16)) {
-		return ""
-	}
-	return string(id)
 }
 
 // maker is code that makes random numbers from memory of its own.
@@ -270,11 +254,16 @@ var makersNamed = []struct {
 var quiet = regexp.MustCompile(`/(busybox|dash|bash|sh|sleep|cat|tail|tee|tini(-static)?|dumb-init|docker-init|catatonit|gosu|su-exec)$`)
 
 // signs are what a file has that takes randomness by itself, and so may keep some.
-var signs = []string{"/dev/urandom", "/dev/random", "getrandom", "getentropy", "arc4random"}
+// GMP keeps none itself: who calls it has the generator that gmp_randinit made.
+var signs = []string{"/dev/urandom", "/dev/random", "getrandom", "getentropy", "arc4random", "random_device", "gmp_randinit"}
+
+// twisters are the numbers that a Mersenne Twister has in its code, of 32 and of 64
+// bits. C++ puts one into every program that uses it, where it has no name.
+var twisters = [][]uint32{{0x9908B0DF, 0x9D2C5680, 0xEFC60000}, {0xA96619E9, 0xB5026F5A}}
 
 // understood are files that take randomness, and either keep nothing of it that
 // a copy could give again or keep what the agent finds.
-var understood = regexp.MustCompile(`/(ld-(musl|linux)[\w.-]*|libc\.(so\.6|musl-[\w.-]+)|libc-2[\d.]+\.so|lib(resolv|crypt|curl(-gnutls)?|systemd|udev|pam|audit|stdc\+\+|c\+\+|crypto|ssl|uuid|expat)\.so[\w.]*|mysqld|mariadbd)$|/python3\.\d+/lib-dynload/|/cryptography/hazmat/bindings/_rust`)
+var understood = regexp.MustCompile(`/(ld-(musl|linux)[\w.-]*|libc\.(so\.6|musl-[\w.-]+)|libc-2[\d.]+\.so|lib(resolv|crypt|curl(-gnutls)?|systemd|udev|pam|audit|stdc\+\+|c\+\+|crypto|ssl|uuid|expat|gmp)\.so[\w.]*|mysqld|mariadbd)$|/python3\.\d+/lib-dynload/|/cryptography/hazmat/bindings/_rust`)
 
 // starting are libraries that set variables of their own before they take any
 // randomness. Many programs bring them along and never use them.
@@ -351,6 +340,9 @@ func (g *guard) makers(p *process) (all []maker) {
 				p.keys = append(p.keys, keys)
 			}
 		}
+		if c := (cLibrary{glibc.MatchString(file), in(found.functions["random"]), in(found.functions["rand"]), in(found.variables)}); (c.glibc || musl.MatchString(file)) && !slices.Contains(p.cLibraries, c) {
+			p.cLibraries = append(p.cLibraries, c)
+		}
 		if found.unnamed {
 			p.unnamed = append(p.unnamed, p.code[i])
 		}
@@ -384,8 +376,15 @@ func readLibrary(path string, size int64) (l library, err error) {
 		return l, err
 	}
 	defer syscall.Munmap(whole)
+	// It may not be what it says it is, or become shorter meanwhile.
+	defer debug.SetPanicOnFault(debug.SetPanicOnFault(true))
+	defer func() {
+		if failed := recover(); failed != nil {
+			err = fmt.Errorf("%v", failed)
+		}
+	}()
 	l.makers = makersIn(whole)
-	names := slices.Clone(makesKeys)
+	names := append(slices.Clone(makesKeys), "random", "rand")
 	for _, k := range keepers {
 		names = append(names, k.named)
 	}
@@ -393,6 +392,11 @@ func readLibrary(path string, size int64) (l library, err error) {
 	for _, sign := range signs {
 		if l.takes == "" && bytes.Contains(whole, []byte(sign)) {
 			l.takes = sign
+		}
+	}
+	for _, numbers := range twisters {
+		if l.takes == "" && !slices.ContainsFunc(numbers, func(n uint32) bool { return !bytes.Contains(whole, binary.LittleEndian.AppendUint32(nil, n)) }) {
+			l.takes = "a Mersenne Twister"
 		}
 	}
 	l.uses = bytes.Contains(whole, []byte("RAND_bytes")) || bytes.Contains(whole, []byte("RAND_priv_bytes"))
@@ -403,12 +407,11 @@ func readLibrary(path string, size int64) (l library, err error) {
 
 // learnMakers reads the application's files ahead, so that a capture need not wait for it.
 func (g *guard) learnMakers() {
-	for ; ; time.Sleep(time.Second) {
-		for _, pid := range applicationPids() {
-			if p, err := open(pid); err == nil {
-				g.makers(p)
-				p.mem.Close()
-			}
+	defer func() { recover() }() // what fails here fails again when a snapshot is taken, and is told then
+	for _, pid := range applicationPids() {
+		if p, err := open(pid); err == nil {
+			g.makers(p)
+			p.mem.Close()
 		}
 	}
 }

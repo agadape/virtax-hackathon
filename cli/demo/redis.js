@@ -4,7 +4,7 @@
 // usage: node cli/demo/redis.js
 import { fileURLToPath } from "node:url";
 import { GiB, connect } from "virtax";
-import { SERVICE, capture, fork, report, start } from "../guard.js";
+import { SERVICE, fork, report, start } from "../guard.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // What the owner of a new copy does first.
@@ -24,7 +24,7 @@ async function twins(client, network, guarded) {
     const services = guarded ? [{ service: SERVICE, config: {} }] : [];
     const source = await keep(start(client, { name: "redis", from: await client.image.oci("docker.io/library/redis:8-alpine"), devices: devices(), memory: GiB(1), services }));
     while ((await run(source, "redis-cli ping")) !== "PONG") await sleep(500);
-    const point = guarded ? (await capture(client, source)).point : await client.machine.capture(source, {}, { wait: true });
+    const point = await client.machine.capture(source, {}, { wait: true });
     const [alice, bob] = [await keep(fork(client, point, { name: "alice", devices: devices() })), await keep(fork(client, point, { name: "bob", devices: devices() }))];
     const hers = await run(alice, setUp("Alice")), his = await run(bob, setUp("Bob"));
     console.log(`  Alice's new password  ${hers}\n  Bob's new password    ${his}`);

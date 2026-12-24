@@ -29,6 +29,7 @@ type target struct {
 	form    form     // v8-math: how a number is made of the state
 	left    uint64   // v8-math: the variable that says how many numbers are left
 	was     []uint64 // v8-seed, programs: its numbers, which proved it
+	old     []byte   // c-random: what it was
 	code    span     // openssl, programs: where its functions are
 	spent   uint64   // node, pools: what says that all of the cache is used
 	bytes   []span   // node, pools, programs: the cache or the state itself, where its bytes are random
@@ -362,6 +363,13 @@ func (p *process) repair(t target) error {
 			return err
 		}
 		return write(at, b)
+	case kindC:
+		if old, err := p.read(t.at, len(t.old)); err != nil || !bytes.Equal(old, t.old) {
+			return errChanged
+		}
+		b := fresh(len(t.old))
+		b[0] |= 1 // of what random() adds up one must be odd
+		return write(t.at, b)
 	default:
 		if !slices.ContainsFunc(p.again(t), func(a target) bool { return a.at == t.at && slices.Equal(a.bytes, t.bytes) }) {
 			return errChanged

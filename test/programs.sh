@@ -1,7 +1,9 @@
 # Keeps the program of this image busy that makes random values of its own.
 has() { command -v "$1" >/dev/null; }
 quick() { sed "s/^/1.$1 /" >>/tmp/ticks; }
-if has redis-server || has valkey-server; then
+if has c-random; then
+  exec c-random ticks
+elif has redis-server || has valkey-server; then
   name=$(has valkey-server && echo valkey || echo redis)
   $name-server --save '' >/dev/null &
   sleep 2; $name-cli -r -1 acl genpass | quick password

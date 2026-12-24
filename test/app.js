@@ -24,13 +24,13 @@ const was = sum(), later = []; // the last with what their hash was
 const big = process.env.BIG && me === "main" ? Buffer.alloc(Number(process.env.BIG), 7) : null;
 const heap = Array.from({ length: me === "main" ? Number(process.env.HEAP ?? 0) * 10000 : 0 }, (_, n) => ({ n, half: n / 2 + 0.1, name: "name" + n }));
 
-// Each line is a generator, a value and the tick it was made in. A tick says that
+// Each line is a generator, a value and the tick it was made in. A tick says when
 // it begins: a value the snapshot caught between being made and being written is
 // in every copy, and no fault of the generator's.
 const write = (tick, out) => fs.appendFileSync("/tmp/ticks", Object.entries(out).map(([k, v]) => `${me}.${k} ${v} ${tick}\n`).join(""));
 let i = 0, go = !late, churned = 0;
 const brief = `const c = require("crypto"), me = "churn" + require("worker_threads").workerData, write = (l) => require("fs").appendFileSync("/tmp/ticks", l);
-  write(me + ".begins - 0\\n");
+  write(me + ".begins " + Date.now() + " 0\\n");
   write(me + ".randomUUID " + c.randomUUID() + " 0\\n" + me + ".randomInt " + c.randomInt(2 ** 47) + " 0\\n" + me + ".Math.random " + Math.random() + " 0\\n");`;
 const churn = () => new w.Worker(brief, { eval: true, workerData: churned++ }).on("exit", () => {
   for (const n of [2048, 6144, 6144]) { const b = c.randomBytes(n); later.push([b, hash(b)]); }
@@ -41,7 +41,7 @@ if (process.env.CHURN && me === "main") for (let n = 0; n < 3; n++) churn();
 const tick = () => {
   if (!(go ||= fs.existsSync("/tmp/go"))) return;
   const now = i++;
-  write(now, { begins: process.env.BIG ? Date.now() : "-" }); // the time tells a test how long the program was held
+  write(now, { begins: Date.now() });
   c.randomBytes(8, (_, b) => write(now, { randomBytesAsync: b.toString("hex") }));
   const out = {
     randomBytes: c.randomBytes(8).toString("hex"), randomUUID: c.randomUUID(), randomInt: c.randomInt(2 ** 47),

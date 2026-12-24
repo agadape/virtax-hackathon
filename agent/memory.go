@@ -53,6 +53,7 @@ type process struct {
 	made       spans    // executable and made while running
 	statics    spans    // writable: what the files' own variables are in
 	keeps      []keeping
+	cLibraries []cLibrary
 	doubts     []error
 	javascript bool     // it has V8's Math.random
 	unseeded   bool     // what seeds that in every isolate was not found for sure
@@ -118,6 +119,9 @@ func open(pid int) (*process, error) {
 	}
 	return p, nil
 }
+
+// file is one of those that the kernel has about it.
+func (p *process) file(name string) string { return fmt.Sprintf("/proc/%d/%s", p.pid, name) }
 
 func (p *process) read(at uint64, n int) ([]byte, error) {
 	b := make([]byte, n)

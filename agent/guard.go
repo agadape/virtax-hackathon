@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"time"
@@ -14,8 +17,8 @@ const (
 	hookBudget   = 4 * time.Second // init waits 5 s for a hook, then the snapshot is taken without its answer
 	freezeBudget = 500 * time.Millisecond
 	reseedBudget = 3 * time.Second
-	// A machine that was captured without the host tool is let go after this:
-	// long after the snapshot, which virtax takes as soon as the hook answers.
+	// A machine is let go after this when nothing says that the snapshot is taken:
+	// long after it, for virtax takes it as soon as the hook answers.
 	unattended = 15 * time.Second
 
 	// How long the application goes on before another look at it: until random
@@ -26,12 +29,15 @@ const (
 
 type config struct {
 	Strict bool     `json:"strict"` // refuse where the agent would only warn
-	Keep   []string `json:"keep"`   // "v8-math", "python-random", "mysql-rand", "postgres-random": left as they were copied
+	Keep   []string `json:"keep"`   // "v8-math", "python-random", "mysql-rand", "postgres-random", "c-random": left as they were copied
+	// What becomes of the application in a copy that must not run: with "end" it is
+	// ended, and else it stays frozen, so that one can look at it.
+	Refused string `json:"refused"`
 }
 
 // report is what the agent did, for the host and for people.
 type report struct {
-	State     string         `json:"state"` // idle, held, released, protected, partial, refused
+	State     string         `json:"state"` // idle, held, released, protected, partial, refused, ended
 	Copy      bool           `json:"copy"`
 	Because   string         `json:"because,omitempty"` // why it was released
 	Refusals  []string       `json:"refusals,omitempty"`
@@ -44,6 +50,8 @@ type report struct {
 	Processes int            `json:"processes"`
 	Looks     int            `json:"looks"` // how often it was stopped to find a good moment
 	ScannedMB int            `json:"scannedMB"`
+	HeldAt    int64          `json:"heldAt,omitempty"` // when it was stopped for the snapshot, in ms since 1970
+	HeldMs    float64        `json:"heldMs,omitempty"` // and for how long, in the machine that was captured
 	FreezeMs  float64        `json:"freezeMs"`
 	ScanMs    float64        `json:"scanMs"`
 	ReseedMs  float64        `json:"reseedMs"`
@@ -54,9 +62,10 @@ type guard struct {
 	mu     sync.Mutex
 	config config
 	report report
-	mark   uint64 // the kernel log's last message before the snapshot
-	id     string // the machine's generation id before the snapshot
-	holds  int    // how many times it was held
+	mark   uint64    // the kernel log's last message before the snapshot
+	sign   sign      // and what virtax told
+	holds  int       // how many times it was held
+	since  time.Time // when it was stopped
 	held   []target
 	busy   map[int]nature // by pid, of those where a thread may be at a bad moment
 	forked bool           // this memory was copied since it was held
@@ -75,6 +84,7 @@ func (g *guard) configure(raw []byte) {
 	var c config
 	if len(raw) == 0 || json.Unmarshal(raw, &c) == nil {
 		g.config = c
+		g.save()
 	}
 }
 
@@ -88,7 +98,9 @@ func (g *guard) warn(format string, a ...any) {
 }
 
 func (g *guard) note(format string, a ...any) {
-	g.report.Notes = append(g.report.Notes, fmt.Sprintf(format, a...))
+	if note := fmt.Sprintf(format, a...); !slices.Contains(g.report.Notes, note) {
+		g.report.Notes = append(g.report.Notes, note)
+	}
 }
 
 // beforeCapture freezes the application and, while it is still, finds every
@@ -99,9 +111,10 @@ func (g *guard) beforeCapture() {
 	if g.forked && g.report.State == "refused" {
 		return // a copy of an unsafe copy is no safer
 	}
-	g.forked, g.id = false, generation()
+	g.forked, g.sign, g.report = false, signNow(), report{State: "held"}
+	g.save()
 	g.holds++
-	go g.releaseUnattended(g.holds)
+	go g.letGo(g.holds, g.sign)
 	g.hold(time.Now().Add(hookBudget))
 }
 
@@ -161,6 +174,7 @@ func (g *guard) look(deadline time.Time) (wait time.Duration) {
 	g.mark = mark
 	start := time.Now()
 	pids, err := freeze(deadline)
+	g.since, g.report.HeldAt = start, time.Now().UnixMilli()
 	g.report.FreezeMs, g.report.Processes = ms(start), len(pids)
 	if err != nil {
 		g.refuse("the application cannot be frozen: %v", err)
@@ -183,6 +197,13 @@ func (g *guard) look(deadline time.Time) (wait time.Duration) {
 				targets = append(targets, *t)
 			} else if !sure {
 				g.warn("process %d (%s): the agent did not find what %s keeps", pid, filepath.Base(p.exe), k.kind)
+			}
+		}
+		for _, c := range p.cLibraries {
+			random, sure := p.cRandom(c)
+			targets = append(targets, random...)
+			if !sure {
+				g.warn("process %d (%s): the agent did not find what random() of its C library keeps", pid, filepath.Base(p.exe))
 			}
 		}
 		use := p.inUse(targets)
@@ -261,15 +282,17 @@ func (g *guard) keeps(kind string) bool {
 	if kind == kindSeed {
 		kind = kindV8
 	}
-	return slices.Contains([]string{kindV8, kindPython, kindMySQL, kindPostgres}, kind) && slices.Contains(g.config.Keep, kind)
+	return slices.Contains([]string{kindV8, kindPython, kindMySQL, kindPostgres, kindC}, kind) && slices.Contains(g.config.Keep, kind)
 }
 
 // afterFork runs in the copy: nothing of the application has run yet.
 func (g *guard) afterFork() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	defer g.settle()
+	held := g.waits() || g.report.State == "refused"
 	g.forked, g.report.Copy = true, true
-	if !frozen() {
+	if !held || !frozen() {
 		freeze(time.Now().Add(time.Second))
 		g.refuse("the application was not frozen when this machine was copied, and may have used copied values")
 	}
@@ -328,42 +351,81 @@ func (g *guard) repairHeld() {
 func (g *guard) afterWake() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	thaw()
-	g.report.State = "released"
-}
-
-// copied is whether this memory was copied since it was held, also before the
-// hook that tells it.
-func (g *guard) copied() bool {
-	if g.forked || g.id != "" && generation() != g.id {
-		return true
+	if g.waits() {
+		thaw()
+		g.report.State, g.report.Because = "released", "the machine woke"
 	}
-	seen, err := reseededSince(g.mark)
-	return seen || err != nil
+	g.settle() // a copy that must not run is no better for having slept
 }
 
-func (g *guard) releaseUnattended(hold int) {
-	time.Sleep(unattended)
-	g.mu.Lock()
-	current := g.holds == hold && (g.report.State == "held" || g.report.State == "refused")
-	g.mu.Unlock()
-	if current {
-		g.release("nobody asked in time")
+// letGo waits until the snapshot is taken, and lets the machine that was captured
+// go on. virtax stops the processors, saves what they had, sets the memory and the
+// disks apart, and only then counts on and lets them run again. In a copy the count
+// stays as it was, and the id is another.
+func (g *guard) letGo(hold int, was sign) {
+	because := "nothing said that the snapshot is taken"
+	for start := time.Now(); ; time.Sleep(soon) {
+		now := signNow()
+		if !bytes.Equal(now.ID, was.ID) {
+			g.untold(hold)
+			return
+		}
+		if was.Counts && now.Counts && now.Resumes != was.Resumes {
+			because = "the snapshot is taken"
+			break
+		}
+		if time.Since(start) > unattended {
+			break
+		}
 	}
+	g.release(hold, because)
 }
 
-// release lets the machine that was captured go on, once the snapshot has been
-// taken. A copy never obeys it: only the hook that repairs it lets it go.
-func (g *guard) release(because string) report {
+// untold gives up a machine that became another while it was held, if virtax does
+// not tell the agent how: a copy looks the same in it as one that moved.
+func (g *guard) untold(hold int) {
+	time.Sleep(2 * unattended)
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.report.State == "idle" || g.report.State == "released" || g.copied() {
-		return g.report
+	if g.holds == hold && g.waits() {
+		g.forked, g.report.Copy = true, true
+		g.refuse("this machine was copied or moved while it was held, and virtax did not tell the agent which")
+		g.settle()
 	}
-	g.report.Because = because
+}
+
+// release does nothing in a copy: only the hook that repairs it lets it go.
+func (g *guard) release(hold int, because string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.holds != hold || !g.waits() || g.carried() {
+		return
+	}
 	if err := thaw(); err != nil {
 		g.warn("thaw: %v", err)
 	}
-	g.report.State = "released"
-	return g.report
+	g.report.State, g.report.Because = "released", because
+	if !g.since.IsZero() {
+		g.report.HeldMs = ms(g.since)
+	}
+	g.save()
+}
+
+// safely does what may meet memory that nobody thought of. When it fails, that
+// must not pass for a success.
+func (g *guard) safely(do func()) {
+	defer func() {
+		if failed := recover(); failed != nil {
+			log.Printf("panic: %v\n%s", failed, debug.Stack())
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			g.refuse("the agent failed: %v", failed)
+			if g.forked {
+				g.settle()
+			} else {
+				g.save()
+			}
+		}
+	}()
+	do()
 }

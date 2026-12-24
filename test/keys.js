@@ -12,9 +12,9 @@ const make = (n) => {
     write(`rsaKey ${Buffer.from(publicKey.export({ format: "jwk" }).n, "base64url").toString("hex")} ${n}`);
     setTimeout(make, 100, n + 1);
   };
-  write(`begins - ${n}`);
+  write(`begins ${Date.now()} ${n}`);
   if (process.env.SYNC) done(null, c.generateKeyPairSync("rsa", size).publicKey);
   else c.generateKeyPair("rsa", size, done);
 };
-if (process.env.BITS) setInterval(write, 200, "data whole -");
+if (process.env.BITS) setInterval(() => write(`begins ${Date.now()} -\nmain.data whole -`), 200);
 make(0);

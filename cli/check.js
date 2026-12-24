@@ -3,7 +3,7 @@
 // started afresh, and compares the answers.
 import { GiB } from "virtax";
 import { compare, values } from "./compare.js";
-import { SERVICE, capture, fork, report, start, within } from "./guard.js";
+import { SERVICE, fork, report, start, within } from "./guard.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // How many seconds an answer may take. A big program can be slow for a while after a
@@ -39,7 +39,11 @@ export async function check(client, { image, command, env = {}, ask, guarded, fo
       throw new Error(`${error.message.trim()}, for ${patience / 1000} seconds.${other} The program runs.${told}`);
     }
   };
-  const several = async (machine) => { const all = []; for (let i = 0; i < asks; i++) all.push(await answer(machine)); return all; };
+  // Some programs refuse to answer while they are busy, as Directus does on a small computer.
+  const again = async (machine) => {
+    for (const give = Date.now() + LONG * 1000; ; await sleep(1000)) try { return await answer(machine); } catch (error) { if (Date.now() > give) throw error; }
+  };
+  const several = async (machine) => { const all = []; for (let i = 0; i < asks; i++) all.push(await again(machine)); return all; };
   try {
     const services = guarded ? [{ service: SERVICE, config: {} }] : [];
     // Each has a disk of its own. They are made one after the other: two made of one
@@ -51,11 +55,11 @@ export async function check(client, { image, command, env = {}, ask, guarded, fo
     const [source, afresh] = booted.map((b) => b.value);
     for (const machine of [source, afresh]) { said.set(machine.id, []); listen(client, machine, done.signal, said.get(machine.id)); }
     const before = [await ready(source), ...(await several(source))], fresh = [await ready(afresh), ...(await several(afresh))];
-    point = await within(120, "to capture the machine", guarded ? capture(client, source).then((taken) => taken.point) : client.machine.capture(source, {}, { wait: true }));
+    point = await within(120, "to capture the machine", client.machine.capture(source, {}, { wait: true }));
     const copies = [];
     for (let i = 1; i <= forks; i++) copies.push(await keep(within(120, "to start a copy", fork(client, point, { name: `copy ${i}` }))));
     const agent = guarded ? await within(60, "the agent's report", Promise.all(copies.map((m) => report(client, m)))) : [];
-    const refused = agent.find((r) => r.state === "refused");
+    const refused = agent.find((r) => ["refused", "ended"].includes(r.state));
     if (refused) return { state: "refused", refusals: refused.refusals ?? [], warnings: refused.warnings ?? [], values: {} };
     const after = [];
     for (const m of [source, ...copies]) after.push(await several(m));

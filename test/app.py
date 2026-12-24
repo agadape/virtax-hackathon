@@ -20,7 +20,7 @@ def run(me):
     own = random.Random(); i = 0
     while late and not os.path.exists("/tmp/go"): time.sleep(0.02)
     while True:
-        write(me, i, [("begins", "-")])
+        write(me, i, [("begins", int(time.time() * 1000))])
         out = [("RAND_bytes", ssl.RAND_bytes(8).hex()), ("RAND_priv_bytes", private()), ("random", random.random()), ("Random()", own.random())]
         if ec and i % 5 == 0: out.append(("cryptography", hex(ec.generate_private_key(ec.SECP256R1()).private_numbers().private_value)))
         if i % 20 == 0: out.append(("data", "whole" if hash(str(lists)) == was else "BROKEN"))

@@ -7,7 +7,7 @@ on:
       long: { description: "How long for each program", default: "2m" }
   push:
     branches: [main]
-    paths: ["agent/**", "cli/**", "test/app.js", "test/plain.js", "test/hot.js", "test/keys.*", "test/pools.js", "test/libraries.Dockerfile", "test/start.js", "test/app.py", "test/programs.sh", "test/soak.sh", ".github/workflows/soak.yml"]
+    paths: ["agent/**", "cli/**", "test/app.js", "test/plain.js", "test/hot.js", "test/keys.*", "test/pools.js", "test/libraries.Dockerfile", "test/random.*", "test/start.js", "test/app.py", "test/programs.sh", "test/soak.sh", ".github/workflows/soak.yml"]
 permissions:
   contents: read
 concurrency:
@@ -23,6 +23,12 @@ jobs:
         run: |
           for wait in 5 15 45 0; do docker pull -q golang:1.25 && break; sleep $wait; done # its registry sometimes refuses
           docker run --rm -v "$PWD/agent:/src" -w /src -e CGO_ENABLED=0 golang:1.25 sh -c 'gofmt -d . ; go vet . && go test -v . && test -z "$(gofmt -l .)"'
+      - name: Agent, with a program it can hold
+        run: |
+          docker run --rm -v "$PWD/agent:/src" -w /src -e CGO_ENABLED=0 golang:1.25 go test -c -o soak.test .
+          docker run -d --name app node:26-alpine node -e 'setInterval(() => crypto.randomUUID(), 10)'
+          sleep 3
+          sudo agent/soak.test -test.run 'Sign|Held' -test.v -held
       - name: Checker
         run: cd cli && node --test
 
@@ -88,6 +94,11 @@ jobs:
           - { image: "mariadb:11", program: programs.sh, how: FINDS=mysql-rand, wait: 30 }
           - { image: "python:3.14-alpine", program: programs.sh, how: FINDS=sqlite }
           - { image: "python:3.14-slim-bookworm", program: programs.sh, how: FINDS=sqlite }
+          - { image: "debian:trixie-slim", program: programs.sh, how: FINDS=c-random }
+          - { image: "ubuntu:20.04", program: programs.sh, how: FINDS=c-random }
+          - { image: "ubuntu:26.04", program: programs.sh, how: FINDS=c-random }
+          - { image: "alpine:3.23", program: programs.sh, how: FINDS=c-random }
+          - { image: "alpine:3.17", program: programs.sh, how: FINDS=c-random }
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -100,5 +111,7 @@ jobs:
         run: printf 'FROM python:3.14-alpine\nRUN pip install -q cryptography\n' | docker build -q -t python-cryptography -
       - if: matrix.program == 'pools.js'
         run: docker build --progress plain --build-arg node=${{ matrix.image }} -t libraries -f test/libraries.Dockerfile test
+      - if: contains(matrix.how, 'c-random')
+        run: docker build --progress plain --build-arg base=${{ matrix.image }} -t c-random -f test/random.Dockerfile test
       - name: Soak
-        run: WAIT=${{ matrix.wait || 8 }} bash test/soak.sh ${{ matrix.program == 'pools.js' && 'libraries' || matrix.image }} ${{ matrix.program }} ${{ inputs.long || '2m' }} ${{ matrix.how }}
+        run: WAIT=${{ matrix.wait || 8 }} bash test/soak.sh ${{ matrix.program == 'pools.js' && 'libraries' || contains(matrix.how, 'c-random') && 'c-random' || matrix.image }} ${{ matrix.program }} ${{ inputs.long || '2m' }} ${{ matrix.how }}

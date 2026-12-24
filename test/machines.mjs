@@ -3,7 +3,7 @@
 // agent does not know must not run.
 import { readFileSync } from "node:fs";
 import { GiB, connect } from "virtax";
-import { capture, fork, report, start } from "../cli/guard.js";
+import { fork, report, start } from "../cli/guard.js";
 
 const client = await connect();
 const network = await client.network.get(process.env.NET);
@@ -26,7 +26,6 @@ const cases = [
   { name: "node26 debian", ...node("node:26-slim") },
   { name: "node26 big buffer", ...node("node:26-alpine", { BIG: String(4 * 2 ** 30) }), memory: GiB(6) },
   { name: "node26 big heap", ...node("node:26-alpine", { HEAP: "1000", NODE_OPTIONS: "--max-old-space-size=2500" }), memory: GiB(3) },
-  { name: "node26 unattended", ...node("node:26-alpine"), unattended: true },
   { name: "node26 stranger", ...node("node:26-alpine", {}, STRANGER), states: ["partial"] },
   { name: "node26 stranger strict", ...node("node:26-alpine", {}, STRANGER), config: { strict: true }, states: ["refused"] },
   { name: "node24", ...node("node:24-alpine") },
@@ -53,6 +52,7 @@ const cases = [
   { name: "python3.14 gnutls used", ...python(`${process.env.IP}:5000/python-gnutls:1`, { GNUTLS: "used" }), states: ["refused"] },
   { name: "python3.12 openssl3.0", ...python("python:3.12-slim-bookworm") },
   { name: "python3.9 openssl1.1", ...python("python:3.9-slim-bullseye"), states: ["refused"] },
+  { name: "python3.9 started again", ...python("python:3.9-slim-bullseye"), config: { refused: "end" }, whenItEnds: "restart", states: ["ended"] },
 ];
 const devices = () => [client.machine.device.net({ name: "eth0", network })];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -64,53 +64,45 @@ async function test(t, say, made) {
   const problems = [], late = Boolean(t.env.LATE), states = t.states ?? ["protected"];
   const source = await start(client, {
     name: t.name, from: await client.image.oci(t.image), command: t.command, env: t.env, devices: devices(),
-    ...(t.memory ? { memory: t.memory } : {}), services: t.agent === false ? [] : [{ service: "forkaudit", config: t.config ?? {} }],
+    ...(t.memory ? { memory: t.memory } : {}), ...(t.whenItEnds ? { whenItEnds: t.whenItEnds } : {}), services: t.agent === false ? [] : [{ service: "forkaudit", config: t.config ?? {} }],
   });
   made.push(source);
   await sleep(8000);
   // With much memory it takes a while to fill it, and only then the main thread begins.
   for (let i = 0; t.memory && i < 60 && !(await lines(source)).some((l) => l.startsWith("main.")); i++) await sleep(1000);
 
-  let before = [], point, early = false;
-  const count = async () => { before = await lines(source); };
-  if (t.agent === false || t.unattended) {
-    point = await client.machine.capture(source, {}, { wait: true });
-    if (t.unattended) await count(); // nobody lets the source go on yet
-  } else {
-    const taken = await capture(client, source, {}, count);
-    point = taken.point;
-    early = taken.source.because === "nobody asked in time";
-    say("source", JSON.stringify({ heldMs: taken.heldMs, ...taken.source }));
+  const point = await client.machine.capture(source, {}, { wait: true });
+  let heldAt = 0;
+  if (t.agent !== false) {
+    const r = await report(client, source);
+    say("source", JSON.stringify(r));
+    if (r.state !== "released" || r.because !== "the snapshot is taken") problems.push(`the source is ${r.state}, for ${r.because}`);
+    heldAt = r.heldAt;
   }
   const forks = [];
   for (let i = 0; i < 3; i++) { const f = await fork(client, point, { name: `${t.name} ${i}`, devices: devices() }); forks.push(f); made.push(f); }
   const machines = [source, ...forks];
-  if (t.unattended) {
-    for (let i = 0; i < 20 && (await report(client, source)).state !== "released"; i++) await sleep(1000);
-    say("source", JSON.stringify(await report(client, source)));
-  }
   if (late) for (const m of machines) await run(m, "touch", "/tmp/go");
   await sleep(4000);
 
   for (const [i, m] of machines.entries()) {
     const output = await run(m, "sh", "-c", "cat /tmp/errors; dmesg | grep -iE 'killed process|segfault|general protection|trap ' | tail -5");
-    if (output) problems.push(`the program in machine ${i}: ${output.slice(0, 1500)}`);
+    const [why, wrong] = [true, false].map((said) => output.split("\n").filter((l) => l && l.startsWith("forkaudit: this copy does not run: ") === said).join("\n"));
+    if (wrong) problems.push(`the program in machine ${i}: ${wrong.slice(0, 1500)}`);
+    if (Boolean(why) !== (i > 0 && states.includes("refused"))) problems.push(`machine ${i} says ${why || "nothing of why it does not run"}`);
   }
   const runs = [];
   for (const m of machines) runs.push(await lines(m));
   let same = 0;
   while (same < runs[0].length && runs.every((r) => r[same] === runs[0][same])) same++;
-  if (early) { // it went on before the snapshot was stored, and its longest rest is where it was held
-    const begins = runs[0].flatMap((l, at) => (l.includes(".begins ") ? [{ at, time: Number(l.split(" ")[1]) }] : []));
-    const rests = begins.slice(1).map(({ at, time }, i) => ({ at, rest: time - begins[i].time }));
-    const { at, rest } = rests.reduce((a, b) => (b.rest > a.rest ? b : a));
-    say(`the source rested for ${rest} ms after ${at} lines, of which ${same} are in every copy`);
-    if (!(rest > 5000) || at - same > 100) problems.push("where the program was held is not to be seen");
-    before = runs[0].slice(0, Math.min(at, same));
-  }
-  if (t.agent === false) {
-    before = { length: late ? 0 : Math.max(0, same - 400) };
-  } else for (const [i, f] of forks.entries()) {
+  // What each machine did after the snapshot begins with the first tick that began
+  // after the agent had stopped the source. Without an agent nobody knows it.
+  const news = runs.map((r) => {
+    if (t.agent === false) return late ? 0 : Math.max(0, same - 400);
+    const first = r.findIndex((l) => l.includes(".begins ") && Number(l.split(" ")[1]) > heldAt);
+    return first < 0 ? r.length : first;
+  });
+  if (t.agent !== false) for (const [i, f] of forks.entries()) {
     const r = await report(client, f);
     say(`fork ${i}`, JSON.stringify(r));
     if (!states.includes(r.state)) problems.push(`fork ${i} is ${r.state}`);
@@ -118,23 +110,24 @@ async function test(t, say, made) {
 
   // What was begun before the snapshot may have been made before it too.
   const tickOf = (label, tick) => `${label.split(".")[0]} ${tick}`;
-  const begun = new Set(Array.from(before).map((l) => l?.split(" ") ?? []).filter(([l]) => l?.endsWith(".begins")).map(([l, , tick]) => tickOf(l, tick)));
+  const begun = new Set(t.agent === false ? [] : runs[0].slice(0, news[0]).map((l) => l.split(" ")).filter(([l]) => l.endsWith(".begins")).map(([l, , tick]) => tickOf(l, tick)));
   const kinds = {}, owners = new Map();
   let caught = 0;
-  runs.forEach((r, i) => r.slice(before.length).forEach((l) => {
+  runs.forEach((r, i) => r.slice(news[i]).forEach((l) => {
     const [label, value, tick] = l.split(" "), kind = label.split(".").slice(1).join(".");
     if (kind === "begins" || kind === "made") return;
     if (kind === "data") { if (value !== "whole") problems.push(`${label} is broken in ${i}`); return; }
-    if (begun.has(tickOf(label, tick))) { caught++; return; }
+    const anew = i > 0 && states.includes("ended"); // and then it counts its ticks from 0 again
+    if (!anew && begun.has(tickOf(label, tick))) { caught++; return; }
     const k = (kinds[label] ??= { kind, values: 0, copied: 0 }); k.values++;
     const key = `${kind} ${value}`;
     if (owners.has(key) && owners.get(key) !== i) k.copied++; else owners.set(key, i);
   }));
   const all = Object.entries(kinds), total = (of, from = all) => from.reduce((n, [, k]) => n + k[of], 0);
-  say(`${total("values")} values from ${all.length} generators after the snapshot, ${total("copied")} copied; ${caught} being made at it left out; new lines per machine ${runs.map((r) => r.length - before.length)}`);
+  say(`${total("values")} values from ${all.length} generators after the snapshot, ${total("copied")} copied; ${caught} being made at it left out; new lines per machine ${runs.map((r, i) => r.length - news[i])}`);
   if (total("copied")) say("copied from", all.filter(([, k]) => k.copied).map(([l, k]) => `${l}=${k.copied}/${k.values}`).join(" "));
   // Two keys that differ may still have a prime in common, and then both are broken.
-  const keys = runs.map((r) => r.slice(before.length).map((l) => l.split(" ")).filter(([l]) => l.endsWith(".rsaKey")).map(([, v]) => BigInt(`0x${v}`)));
+  const keys = runs.map((r, i) => r.slice(news[i]).map((l) => l.split(" ")).filter(([l]) => l.endsWith(".rsaKey")).map(([, v]) => BigInt(`0x${v}`)));
   const pairs = keys.flatMap((mine, i) => keys.slice(i + 1).flatMap((others) => mine.flatMap((a) => others.filter((b) => a !== b).map((b) => [a, b]))));
   const broken = pairs.filter(([a, b]) => common(a, b) !== 1n).length;
   if (pairs.length) say(`${pairs.length} pairs of RSA keys, ${broken} with a prime in common`);
@@ -143,7 +136,7 @@ async function test(t, say, made) {
   if ((total("copied", others) > 0) !== states.includes("copied")) problems.push(`${total("copied", others)} copied values`);
   if (t.kept && !total("copied", kept)) problems.push("what was to be kept was not");
   runs.forEach((r, i) => {
-    const ran = r.length > before.length, should = i === 0 || !states.includes("refused");
+    const ran = r.length > news[i], should = i === 0 || !states.includes("refused");
     if (ran !== should) problems.push(`machine ${i} ${ran ? "ran" : "did not run"}`);
   });
   return problems;

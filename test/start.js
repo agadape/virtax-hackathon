@@ -3,10 +3,10 @@
 // ending. What each makes after the snapshot must be its own in every copy.
 const brief = `const fs = require("fs"), me = process.env.ME ?? "worker" + require("worker_threads").workerData;
   const write = (...line) => fs.appendFileSync("/tmp/ticks", me + "." + line.join(" ") + "\\n");
-  write("begins", "-", 0);
+  write("begins", Date.now(), 0);
   write("Math.random", Math.random(), 0);
   const c = require("crypto");
-  write("begins", "-", 1);
+  write("begins", Date.now(), 1);
   write("randomUUID", c.randomUUID(), 1);
   write("randomInt", c.randomInt(2 ** 47), 1);
   write("randomBytes", c.randomBytes(8).toString("hex"), 1);`;
