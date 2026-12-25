@@ -7,7 +7,7 @@ on:
       long: { description: "How long for each program", default: "2m" }
   push:
     branches: [main]
-    paths: ["agent/**", "cli/**", "test/app.js", "test/plain.js", "test/hot.js", "test/keys.*", "test/pools.js", "test/libraries.Dockerfile", "test/random.*", "test/start.js", "test/app.py", "test/programs.sh", "test/soak.sh", ".github/workflows/soak.yml"]
+    paths: ["agent/**", "cli/**", "test/app.js", "test/plain.js", "test/hot.js", "test/keys.*", "test/pools.js", "test/libraries.Dockerfile", "test/random.*", "test/rust*", "test/rust/**", "test/Random.java", "test/java.Dockerfile", "test/images.sh", "test/start.js", "test/app.py", "test/programs.sh", "test/soak.sh", ".github/workflows/soak.yml"]
 permissions:
   contents: read
 concurrency:
@@ -99,6 +99,17 @@ jobs:
           - { image: "ubuntu:26.04", program: programs.sh, how: FINDS=c-random }
           - { image: "alpine:3.23", program: programs.sh, how: FINDS=c-random }
           - { image: "alpine:3.17", program: programs.sh, how: FINDS=c-random }
+          - { image: rust-alpine, program: programs.sh, how: FINDS=rust-rand }
+          - { image: rust-debian, program: programs.sh, how: FINDS=rust-rand }
+          - { image: rust-old, program: programs.sh, how: FINDS=rust-rand }
+          - { image: java-8-jre, program: programs.sh, how: FINDS=java-sha1prng }
+          - { image: java-8-jre, program: programs.sh, how: FINDS=java-sha1prng JAVA=-XX:+UseParallelGC }
+          - { image: java-11-jre, program: programs.sh, how: FINDS=java-sha1prng }
+          - { image: java-17-jre-alpine, program: programs.sh, how: FINDS=java-sha1prng }
+          - { image: java-21-jre, program: programs.sh, how: FINDS=java-sha1prng }
+          - { image: java-21-jre, program: programs.sh, how: FINDS=java-sha1prng JAVA=-XX:+UseSerialGC }
+          - { image: java-21-jre, program: programs.sh, how: FINDS=java-sha1prng JAVA=-XX:+UseParallelGC }
+          - { image: java-25-jre-alpine, program: programs.sh, how: FINDS=java-sha1prng }
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -113,5 +124,7 @@ jobs:
         run: docker build --progress plain --build-arg node=${{ matrix.image }} -t libraries -f test/libraries.Dockerfile test
       - if: contains(matrix.how, 'c-random')
         run: docker build --progress plain --build-arg base=${{ matrix.image }} -t c-random -f test/random.Dockerfile test
+      - if: startsWith(matrix.image, 'rust-') || startsWith(matrix.image, 'java-')
+        run: LOCAL=1 bash test/images.sh ${{ matrix.image }}
       - name: Soak
-        run: WAIT=${{ matrix.wait || 8 }} bash test/soak.sh ${{ matrix.program == 'pools.js' && 'libraries' || contains(matrix.how, 'c-random') && 'c-random' || matrix.image }} ${{ matrix.program }} ${{ inputs.long || '2m' }} ${{ matrix.how }}
+        run: WAIT=${{ matrix.wait || 8 }} bash test/soak.sh ${{ (startsWith(matrix.image, 'rust-') || startsWith(matrix.image, 'java-')) && format('localhost:5000/{0}:1', matrix.image) || matrix.program == 'pools.js' && 'libraries' || contains(matrix.how, 'c-random') && 'c-random' || matrix.image }} ${{ matrix.program }} ${{ inputs.long || '2m' }} ${{ matrix.how }}

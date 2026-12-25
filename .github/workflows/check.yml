@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        only: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["node:20,node:22", "node:24,node:26-alpine", "node:26-slim,python:3.12", "python:3.14,golang", "bun,libraries", "random-debian,random-alpine"]') }}
+        only: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["node:20,node:22", "node:24,node:26-alpine", "node:26-slim,python:3.12", "python:3.14,golang", "bun,libraries", "random-debian,random-alpine", "rust-alpine,rust-old", "rust-debian", "java"]') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -36,6 +36,12 @@ jobs:
             docker build --progress plain --build-arg base=$base -t localhost:5000/random-${base%%:*}:1 -f test/random.Dockerfile test
             docker push -q localhost:5000/random-${base%%:*}:1
           done
+
+      - name: Images of a program in Rust and of one in Java
+        if: contains(matrix.only, 'rust') || contains(matrix.only, 'java')
+        run: |
+          names="${{ matrix.only }}"
+          bash test/images.sh $(tr , ' ' <<<"${names/%java/java-8-jre java-11-jre java-17-jre-alpine java-21-jre java-25-jre-alpine}")
 
       - name: Check
         timeout-minutes: 20

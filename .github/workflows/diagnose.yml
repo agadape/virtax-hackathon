@@ -1,0 +1,78 @@
+name: look
+on: { push: { branches: [look] } }
+permissions: { contents: read }
+jobs:
+  code:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          for wait in 5 15 45 0; do docker pull -q golang:1.25 && break; sleep $wait; done
+          docker run --rm -v "$PWD/agent:/src" -w /src -e CGO_ENABLED=0 golang:1.25 sh -c 'gofmt -d . ; go vet . && go test . && test -z "$(gofmt -l .)"'
+  java:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { java: 8-jre }
+          - { java: 8-jre, with: "JAVA=-XX:+UseParallelGC" }
+          - { java: 11-jre }
+          - { java: 17-jre-alpine }
+          - { java: 21-jre }
+          - { java: 25-jre-alpine }
+          - { java: 21-jre, with: "JAVA=-XX:+UseSerialGC" }
+          - { java: 21-jre, with: "JAVA=-XX:+UseParallelGC" }
+          - { java: 21-jre, with: "HEAP=200m", blind: true }
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.blind # what is lost when the agent does not look whether one is in use
+        run: |
+          python3 - <<'PY'
+          s = open('agent/threads.go').read(); a = 'p.javaUses(t, threads, stacks)'; assert s.count(a) == 1
+          open('agent/threads.go', 'w').write(s.replace(a, 'false && ' + a))
+          PY
+      - run: |
+          for wait in 5 15 45 0; do docker pull -q golang:1.25 && break; sleep $wait; done
+          docker run --rm -v "$PWD/agent:/src" -w /src -e CGO_ENABLED=0 golang:1.25 go test -c -o soak.test . &
+          LOCAL=1 bash test/images.sh java-${{ matrix.java }}
+          wait
+      - run: WAIT=8 bash test/soak.sh localhost:5000/java-${{ matrix.java }}:1 programs.sh 90s FINDS=java-sha1prng ${{ matrix.with }}
+  rust:
+    strategy:
+      fail-fast: false
+      matrix: { on: [old] }
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          for wait in 5 15 45 0; do docker pull -q golang:1.25 && break; sleep $wait; done
+          docker run --rm -v "$PWD/agent:/src" -w /src -e CGO_ENABLED=0 golang:1.25 go test -c -o soak.test . &
+          LOCAL=1 bash test/images.sh rust-${{ matrix.on }}
+          wait
+      - run: WAIT=8 bash test/soak.sh localhost:5000/rust-${{ matrix.on }}:1 programs.sh 60s FINDS=rust-rand
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { check: "rust-alpine,rust-old", images: "rust-alpine rust-old" }
+          - { check: "rust-debian", images: "rust-debian" }
+          - { machines: java, images: "java-8-jre java-17-jre-alpine java-25-jre-alpine" }
+          - { census: "surrealdb/surrealdb:latest-dev timberio/vector:latest-alpine tomcat:11-jre21-temurin" }
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/virtax
+      - if: matrix.images
+        run: bash test/images.sh ${{ matrix.images }}
+      - run: |
+          . ~/virtax/env
+          ln -s ../cli/node_modules test/node_modules
+          for i in ${{ matrix.census }}; do node cli/forkaudit.js check $i --json || true; done
+          [ -z "${{ matrix.check }}" ] || node test/check.mjs "${{ matrix.check }}"
+          [ -z "${{ matrix.machines }}" ] || node test/machines.mjs "${{ matrix.machines }}"

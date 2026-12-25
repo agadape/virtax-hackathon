@@ -38,6 +38,9 @@ type nature struct {
 	node    bool  // it runs a Node that the agent knows
 	keys    spans // code: OpenSSL's functions that make keys
 	unnamed spans // code: files with an OpenSSL in them that do not name those
+	rust    bool  // some of its code is Rust's
+	mixers  spans // code: the functions there that are ChaCha, or like it
+	java    *hotspot
 }
 
 type process struct {

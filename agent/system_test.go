@@ -4,21 +4,24 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
 func TestMakersIn(t *testing.T) {
 	for text, want := range map[string]maker{
-		"OpenSSL 3.5.10 5 Aug 2026":                              {"OpenSSL 3.5.10", repaired},
-		"OpenSSL 3.0.19  1 Sep 2025":                             {"OpenSSL 3.0.19", repaired},
-		"OpenSSL 4.1.1 1 Dec 2026":                               {"OpenSSL 4.1.1", repaired},
-		"OpenSSL 4.2.0 1 Apr 2027":                               {"OpenSSL 4.2.0", secret},
-		"OpenSSL 1.1.1w  11 Sep 2023":                            {"OpenSSL 1.1.1w", secret},
-		"OpenSSL 1.1.1 (compatible; BoringSSL)":                  {"BoringSSL", secret},
-		"LibreSSL 3.9.2":                                         {"LibreSSL 3.9", secret},
-		"https://nodejs.org/download/release/v26.1.0/":           {"Node 26", repaired},
-		"unofficial-builds.nodejs.org/download/release/v27.0.0/": {"Node 27", secret},
-		"\xff Go buildinf:\x08\x02":                              {"Go's math/rand", playful},
+		"OpenSSL 3.5.10 5 Aug 2026":                                        {"OpenSSL 3.5.10", repaired},
+		"OpenSSL 3.0.19  1 Sep 2025":                                       {"OpenSSL 3.0.19", repaired},
+		"OpenSSL 4.1.1 1 Dec 2026":                                         {"OpenSSL 4.1.1", repaired},
+		"OpenSSL 4.2.0 1 Apr 2027":                                         {"OpenSSL 4.2.0", secret},
+		"OpenSSL 1.1.1w  11 Sep 2023":                                      {"OpenSSL 1.1.1w", secret},
+		"OpenSSL 1.1.1 (compatible; BoringSSL)":                            {"BoringSSL", secret},
+		"LibreSSL 3.9.2":                                                   {"LibreSSL 3.9", secret},
+		"https://nodejs.org/download/release/v26.1.0/":                     {"Node 26", repaired},
+		"unofficial-builds.nodejs.org/download/release/v27.0.0/":           {"Node 27", secret},
+		"/index.crates.io-1949cf8c6b5b557f/rand-0.10.5/src/rngs/thread.rs": {"Rust's rand 0.10", repaired},
+		"/vendor/rand-0.6.5/src/lib.rs":                                    {"Rust's rand 0.6", playful},
+		"\xff Go buildinf:\x08\x02":                                        {"Go's math/rand", playful},
 		"SQLite format 3\x002025-07-30 19:33:53 4d8adfb30e03f9cf27f800a2c1ba3c48fb4ca1b08b0f5ed59a4d5ecbf45e20a3": {"SQLite of 2025-07-30", repaired},
 		"SQLite format 3\x002020-12-01 16:14:00 a26b6597e3ae272231b96f9982c3bcc17ddec2f2b6eb4df06a224b91089falt1": {"SQLite of 2020-12-01", playful},
 	} {
@@ -62,6 +65,22 @@ func TestExported(t *testing.T) {
 	}
 	if functions, _, _, _, _ := exported([]byte("no program"), makesKeys...); len(functions) != 0 {
 		t.Error("found a function in no program")
+	}
+}
+
+func TestXoshiro(t *testing.T) {
+	turn, move, last, more := "\x48\xC1\xC2\x17", "\x48\xC1\xE6\x11", "\x49\xC1\xC0\x2D", "\x48\x31\xC7\x49\x01\xD8"
+	for code, want := range map[string]bool{
+		turn + more + move + more + last:                          true,
+		more + move + last + more + turn:                          true,
+		turn + move + more + "\x49\xC1\xC8\x13":                   true, // 19 to the right
+		turn + more + move + more:                                 false,
+		turn + more + move + strings.Repeat(more, 16) + last:      false,
+		"\x48\xC1\xE2\x17" + move + last + "\x48\xC1\xC2\x16\xC1": false,
+	} {
+		if xoshiro([]byte(code)) != want {
+			t.Errorf("%x: %v", code, !want)
+		}
 	}
 }
 

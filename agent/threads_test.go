@@ -9,7 +9,7 @@ import (
 // three callers. V8 made two pages of code, and the first names the module.
 func TestUses(t *testing.T) {
 	const sp, first, second, third, last = 1 << 20, 1<<20 + 256, 1<<20 + 4096, 1<<20 + 8192, 1<<20 + 12288
-	const file, made, random, keys, unnamed = 5 << 20, 3 << 20, 5<<20 + 8*page, 5<<20 + 16*page, 5<<20 + 32*page
+	const file, made, random, keys, unnamed, mixer = 5 << 20, 3 << 20, 5<<20 + 8*page, 5<<20 + 16*page, 5<<20 + 32*page, 5<<20 + 64*page
 	const module, native, yes = 2<<20 + 1, 2<<20 + 8193, 2<<20 + 12289
 	const function, about, text = 2<<20 + 16385, 2<<20 + 16513, 2<<20 + 16641
 	for _, c := range []struct {
@@ -48,6 +48,8 @@ func TestUses(t *testing.T) {
 		{name: "above a word left by what makes a key", deep: keys + 100},
 		{name: "in an OpenSSL that does not name what makes keys", pc: unnamed + 100, use: true},
 		{name: "asleep in one", pc: unnamed + 100, sleeps: true},
+		{name: "in a ChaCha of Rust's", pc: mixer + 100, python: true, use: true},
+		{name: "asleep in one of Rust's", pc: mixer + 100, python: true, sleeps: true},
 		{name: "above a word left by OpenSSL's generator", word: random + 100},
 		{name: "above a frame left by OpenSSL's generator", frame: second + 512},
 		{name: "where a frame left by OpenSSL's generator may be in use", frame: first + 512, use: true},
@@ -55,7 +57,7 @@ func TestUses(t *testing.T) {
 	} {
 		p, put := memory(t)
 		p.code = spans{{file, file + 1<<20}}
-		p.nature = nature{!c.python, spans{{keys, keys + page}}, spans{{unnamed, unnamed + page}}}
+		p.nature = nature{node: !c.python, keys: spans{{keys, keys + page}}, unnamed: spans{{unnamed, unnamed + page}}, mixers: spans{{mixer, mixer + page}}}
 		p.made = spans{{made, made + 2*v8Page}}
 		if c.pc == 0 {
 			c.pc = file + 32

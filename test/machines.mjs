@@ -41,6 +41,8 @@ const cases = [
   { name: "node20 keys", ...node("node:20-alpine", { SRC: keysApp }) },
   { name: "node20 long key", ...node("node:20-alpine", { SRC: keysApp, BITS: "16384" }), states: ["refused"] },
   { name: "node20 keys sync", ...node("node:20-alpine", { SRC: keysApp, SYNC: "1" }) },
+  ...["alpine", "debian", "old"].map((on) => ({ name: `rust ${on}`, image: `${process.env.IP}:5000/rust-${on}:1`, command: keep("rust-random ticks"), env: {} })),
+  ...["8-jre", "17-jre-alpine", "25-jre-alpine"].map((java) => ({ name: `java ${java}`, image: `${process.env.IP}:5000/java-${java}:1`, command: keep("java -cp / Random ticks"), env: {}, states: ["partial"], kept: ["Math.random"] })),
   { name: "python3.15", ...python("python:3.15-slim") },
   { name: "python3.14", ...python("python:3.14-alpine") },
   { name: "python3.14 late", ...python("python:3.14-alpine", LATE) },
