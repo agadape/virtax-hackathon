@@ -68,6 +68,21 @@ export const popular = [
     ask: `c=$(curl -sI http://127.0.0.1:3000/user/login | sed -n 's/.*i_like_gitea=\\([^;]*\\).*/\\1/p') && ${say("session", "$c")}`,
   },
   {
+    image: /(^|\/)tomcat(:|@|$)/,
+    command: `mkdir -p $CATALINA_HOME/webapps/ROOT; echo '<%= session.getId() %>' >$CATALINA_HOME/webapps/ROOT/index.jsp; exec catalina.sh run`,
+    ask: say("session", "$(curl -sf http://127.0.0.1:8080/ || wget -qO- http://127.0.0.1:8080/)"),
+  },
+  {
+    image: /(^|\/)surrealdb(:|@|$)/, command: "exec /surreal start --unauthenticated memory",
+    ask: `wget -qO- --header 'Accept: application/json' --header 'surreal-ns: x' --header 'surreal-db: x' --post-data 'RETURN { "rand::guid": rand::guid(), "rand::string": rand::string(20), "rand::uuid": <string> rand::uuid() };' http://127.0.0.1:8000/sql | sed 's/.*"result":\\({[^}]*}\\).*/\\1/' | grep guid`,
+  },
+  {
+    // What is posted here is the name of the file that its answer goes to.
+    image: /(^|\/)vector(:|@|$)/,
+    command: `printf '%s\n' 'sources: { in: { type: http_server, address: "127.0.0.1:8080" } }' 'transforms: { values: { type: remap, inputs: [in], source: ".random_bytes = encode_base16(random_bytes(16)); .uuid_v4 = uuid_v4()" } }' 'sinks: { out: { type: file, inputs: [values], path: "/tmp/{{ message }}", encoding: { codec: json, only_fields: [random_bytes, uuid_v4] } } }' >/tmp/vector.yaml; exec vector --config /tmp/vector.yaml`,
+    ask: `n=$(cat /proc/sys/kernel/random/uuid); wget -qO- --post-data $n http://127.0.0.1:8080/ && until [ -s /tmp/$n ]; do sleep 0.1; done && cat /tmp/$n`,
+  },
+  {
     image: /(^|\/)phpmyadmin(:|@|$)/,
     ask: `c=$(curl -sI http://127.0.0.1/ | sed -n 's/.*phpMyAdmin=\\([^;]*\\).*/\\1/p' | head -1) && ${say("session", "$c")}`,
   },

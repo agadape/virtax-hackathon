@@ -29,14 +29,16 @@ type target struct {
 	form    form     // v8-math: how a number is made of the state
 	left    uint64   // v8-math: the variable that says how many numbers are left
 	was     []uint64 // v8-seed, programs: its numbers, which proved it
-	old     []byte   // c-random: what it was
-	code    span     // openssl, programs: where its functions are
-	spent   uint64   // node, pools: what says that all of the cache is used
-	bytes   []span   // node, pools, programs: the cache or the state itself, where its bytes are random
-	context uint64   // node, pools: the module's, or the object, as V8 points to it
-	filling uint64   // node: the variable that says that new bytes are on their way
-	ended   bool     // node: what is left of a thread that has ended
-	live    bool     // node: a thread may be using it, or new bytes be on their way
+	old     []byte   // c-random, rust-rand, java: what it was
+	rust    rustState
+	java    javaState
+	code    span   // openssl, programs: where its functions are
+	spent   uint64 // node, pools: what says that all of the cache is used
+	bytes   []span // node, pools, programs: the cache or the state itself, where its bytes are random
+	context uint64 // node, pools: the module's, or the object, as V8 points to it
+	filling uint64 // node: the variable that says that new bytes are on their way
+	ended   bool   // node: what is left of a thread that has ended
+	live    bool   // node: a thread may be using it, or new bytes be on their way
 }
 
 var errChanged = errors.New("it is not what was found there")
@@ -74,9 +76,24 @@ func (p *process) scan() ([]target, uint64, error) {
 			}
 		}
 		var types typeCache
-		for i, v := range b.words[:min(b.fresh+2, len(b.words))] {
-			if v == 0 || v >= 1<<32 && v != smi(64) && v != moduleName[0] && v != chacha0 {
+		more := 2
+		if p.rust {
+			more = 2 * rustNear // what is before a word may be in the block before this one
+		}
+		for i, v := range b.words[:min(b.fresh+more, len(b.words))] {
+			if p.java != nil && i > 0 && uint32(v) != 0 { // an object's class is its second word
+				if t, ok := p.javaAt(b.at+uint64(i-1)*8, uint32(v)); ok {
+					add(t)
+				}
+			}
+			if v == 0 || v >= 1<<32 && v != smi(64) && v != moduleName[0] && v != chacha0 && v != chachaMiddle {
 				continue
+			}
+			if p.rust {
+				if t, ok := p.rustAt(b.words, i, b.at+uint64(i)*8); ok {
+					add(t)
+					continue
+				}
 			}
 			if i >= 2 { // what this may be the third word of
 				at := b.at + uint64(i-2)*8
@@ -359,6 +376,14 @@ func (p *process) repair(t target) error {
 		return write(t.at, append([]byte{0x70, 2, 0, 0}, fresh(624*4)...)) // index 624: make new numbers first
 	case kindRedis, kindNginx, kindPostgres, kindMySQL, kindSQLite:
 		at, b, err := p.freshPrograms(t)
+		if err != nil {
+			return err
+		}
+		return write(at, b)
+	case kindSHA1PRNG, kindDRBG:
+		return p.repairJava(t, write)
+	case kindRust:
+		at, b, err := p.freshRust(t)
 		if err != nil {
 			return err
 		}

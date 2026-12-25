@@ -172,12 +172,56 @@ var (
 	cousinText  = regexp.MustCompile(`^OpenSSL \d+\.\d+\.\d+ \(compatible; ([\w-]+)`)
 	libreText   = regexp.MustCompile(`^LibreSSL \d+\.\d+`)
 	nodeText    = regexp.MustCompile(`^nodejs\.org/download/release/v(\d+)\.`)
+	randText    = regexp.MustCompile(`^/rand-0\.(\d+)\.\d+[^/]{0,30}/src/`) // where the compiler found what may fail there
 	sqliteText  = regexp.MustCompile(`^(20\d\d-\d\d-\d\d) \d\d:\d\d:\d\d [0-9a-f]{40}`)
 	goText      = []byte("\xff Go buildinf:")
 )
 
 // The versions whose memory the agent knows, each tried on real machines.
 var knownNode = []string{"20", "22", "24", "26"}
+
+// rustPlays are generators of Rust's that are not for secrets, by the two numbers that
+// each has in its code: fastrand now and before 2.1, and the SmallRng of rand 0.7.
+var rustPlays = []struct {
+	name    string
+	numbers [2]uint64
+}{
+	{"Rust's fastrand", [2]uint64{0x2D358DCCAA6C78A5, 0x8BB84B93962EACC9}},
+	{"Rust's fastrand", [2]uint64{0xA0761D6478BD642F, 0xE7037ED1A0B428DB}},
+	{"Rust's SmallRng", [2]uint64{0x4385DF649FCCF645, 0x2360ED051FC65DA4}},
+}
+
+// xoshiro is whether code turns and moves words of 64 bits by 23, 17 and 45 bits to
+// the left, close to each other. So does the SmallRng since then.
+func xoshiro(code []byte) bool {
+	const close = 96
+	last := [3]int{-close, -2 * close, -3 * close}
+	for i := 0; i+2 < len(code); i++ {
+		if code[i] != 0xC1 {
+			continue
+		}
+		switch kind := code[i+1] &^ 7; {
+		case kind == 0xC0 && code[i+2] == 23: // rol
+			last[0] = i
+		case kind == 0xE0 && code[i+2] == 17: // shl
+			last[1] = i
+		case kind == 0xC0 && code[i+2] == 45, kind == 0xC8 && code[i+2] == 64-45: // rol, ror
+			last[2] = i
+		default:
+			continue
+		}
+		if slices.Max(last[:])-slices.Min(last[:]) < close {
+			return true
+		}
+	}
+	return false
+}
+
+// isRust is whether a file has code of Rust's standard library, by the texts that
+// tell where in it something failed.
+func isRust(whole []byte) bool {
+	return slices.ContainsFunc([]string{"library/core/src/", "library/std/src/", "library/alloc/src/"}, func(s string) bool { return bytes.Contains(whole, []byte(s)) })
+}
 
 // makersIn finds the makers of random numbers in a file by the texts they carry.
 func makersIn(whole []byte) (found []maker) {
@@ -222,6 +266,21 @@ func makersIn(whole []byte) (found []maker) {
 			}
 		}
 	}
+	for b, known := whole, map[string]bool{}; ; { // a program may have several versions
+		i := bytes.Index(b, []byte("/rand-0."))
+		if i < 0 {
+			break
+		}
+		if m := randText.FindSubmatch(b[i:min(i+80, len(b))]); m != nil && !known[string(m[1])] {
+			known[string(m[1])] = true
+			minor, _ := strconv.Atoi(string(m[1]))
+			found = append(found, maker{"Rust's rand 0." + string(m[1]), playful})
+			if minor >= 7 && minor <= 10 {
+				found[len(found)-1].is = repaired
+			}
+		}
+		b = b[i+8:]
+	}
 	if bytes.Contains(whole, goText) { // its crypto/rand asks the kernel each time
 		found = append(found, maker{"Go's math/rand", playful})
 	}
@@ -235,7 +294,6 @@ var makersNamed = []struct {
 }{
 	{regexp.MustCompile(`/bun$`), maker{"Bun", secret}},
 	{regexp.MustCompile(`/deno$`), maker{"Deno", secret}},
-	{regexp.MustCompile(`/libjvm\.so`), maker{"Java", secret}},
 	{regexp.MustCompile(`/libgcrypt[.-]`), maker{"libgcrypt", secret}},
 	{gnuTLS, maker{"GnuTLS", secret}},
 	{regexp.MustCompile(`/lib(softokn|freebl)`), maker{"NSS", secret}},
@@ -251,11 +309,16 @@ var makersNamed = []struct {
 }
 
 // quiet are programs that make no random numbers for anyone.
-var quiet = regexp.MustCompile(`/(busybox|dash|bash|sh|sleep|cat|tail|tee|tini(-static)?|dumb-init|docker-init|catatonit|gosu|su-exec)$`)
+var quiet = regexp.MustCompile(`/(busybox|dash|bash|sh|sleep|cat|tail|tee|coreutils|tini(-static)?|dumb-init|docker-init|catatonit|gosu|su-exec)$`)
 
 // signs are what a file has that takes randomness by itself, and so may keep some.
-// GMP keeps none itself: who calls it has the generator that gmp_randinit made.
-var signs = []string{"/dev/urandom", "/dev/random", "getrandom", "getentropy", "arc4random", "random_device", "gmp_randinit"}
+// GMP keeps none itself: who calls it has the generator that gmp_randinit made. The
+// random_device is that of C++. OpenSSL has names that end so too.
+var signs = append(slices.Clone(kernels), "arc4random", "13random_device", "random_device::", "gmp_randinit")
+
+// kernels are those of them that ask the kernel. All of Rust does, for how it sorts
+// its tables. What keeps more there has a name of its own.
+var kernels = []string{"/dev/urandom", "/dev/random", "getrandom", "getentropy"}
 
 // twisters are the numbers that a Mersenne Twister has in its code, of 32 and of 64
 // bits. C++ puts one into every program that uses it, where it has no name.
@@ -263,7 +326,10 @@ var twisters = [][]uint32{{0x9908B0DF, 0x9D2C5680, 0xEFC60000}, {0xA96619E9, 0xB
 
 // understood are files that take randomness, and either keep nothing of it that
 // a copy could give again or keep what the agent finds.
-var understood = regexp.MustCompile(`/(ld-(musl|linux)[\w.-]*|libc\.(so\.6|musl-[\w.-]+)|libc-2[\d.]+\.so|lib(resolv|crypt|curl(-gnutls)?|systemd|udev|pam|audit|stdc\+\+|c\+\+|crypto|ssl|uuid|expat|gmp)\.so[\w.]*|mysqld|mariadbd)$|/python3\.\d+/lib-dynload/|/cryptography/hazmat/bindings/_rust`)
+var understood = regexp.MustCompile(`/(ld-(musl|linux)[\w.-]*|libc\.(so\.6|musl-[\w.-]+)|libc-2[\d.]+\.so|lib(resolv|crypt|curl(-gnutls)?|systemd|udev|pam|audit|stdc\+\+|c\+\+|crypto|ssl|uuid|expat|gmp)\.so[\w.]*|redistimeseries\.so|mysqld|mariadbd)$|/python3\.\d+/lib-dynload/|/cryptography/hazmat/bindings/_rust`)
+
+// libapr keeps a generator for Apache's web server. Tomcat uses it only to connect.
+var libapr = regexp.MustCompile(`/libapr-1\.so`)
 
 // starting are libraries that set variables of their own before they take any
 // randomness. Many programs bring them along and never use them.
@@ -283,6 +349,8 @@ type library struct {
 	uses      bool            // OpenSSL's
 	unnamed   bool            // it has an OpenSSL in it, and does not name what makes keys
 	static    bool            // it brings all its code
+	rust      bool
+	mixers    []span // in Rust's: the functions that are ChaCha, or like it
 }
 
 // makesKeys are OpenSSL's functions that make keys, or the primes for them. Each
@@ -297,6 +365,7 @@ func isOpenSSL(m maker) bool { return strings.HasPrefix(m.name, "OpenSSL") }
 
 // makers are all in the files the process runs code from.
 func (g *guard) makers(p *process) (all []maker) {
+	inJava := slices.ContainsFunc(p.files, java.MatchString)
 	for i, file := range p.files {
 		from := len(all)
 		for _, n := range makersNamed {
@@ -335,6 +404,16 @@ func (g *guard) makers(p *process) (all []maker) {
 			continue
 		}
 		all = append(all, found.makers...)
+		if java.MatchString(file) && p.java == nil {
+			told, err := p.javaTold(in(found.functions[tables[0]]).from, in(found.functions[tables[1]]).from)
+			if err != nil {
+				all = append(all, maker{fmt.Sprintf("a Java the agent cannot read (%v)", err), secret})
+				continue
+			}
+			p.java = told
+			p.unknown = append(p.unknown, told.foreign...)
+			all = append(all, maker{"Java " + told.version, repaired}, maker{"what Java keeps in Random, Math.random and ThreadLocalRandom", playful})
+		}
 		for _, name := range makesKeys {
 			if keys := in(found.functions[name]); keys.to > keys.from && p.code[i].has(keys.from) {
 				p.keys = append(p.keys, keys)
@@ -346,8 +425,12 @@ func (g *guard) makers(p *process) (all []maker) {
 		if found.unnamed {
 			p.unnamed = append(p.unnamed, p.code[i])
 		}
-		clear := understood.MatchString(file) || quiet.MatchString(file) ||
-			slices.ContainsFunc(all[from:], func(m maker) bool { return !isOpenSSL(m) })
+		p.rust = p.rust || found.rust
+		for _, s := range found.mixers {
+			p.mixers = append(p.mixers, in(s))
+		}
+		clear := understood.MatchString(file) || quiet.MatchString(file) || inJava && libapr.MatchString(file) ||
+			!found.rust && slices.ContainsFunc(all[from:], func(m maker) bool { return !isOpenSSL(m) })
 		for _, k := range keepers {
 			if code := in(found.functions[k.named]); k.file.MatchString(file) {
 				clear = true
@@ -361,7 +444,9 @@ func (g *guard) makers(p *process) (all []maker) {
 		}
 		p.static = p.static || found.static && file == p.exe
 	}
-	slices.SortFunc(p.keys, func(a, b span) int { return cmp.Compare(a.from, b.from) })
+	for _, s := range []spans{p.keys, p.mixers} {
+		slices.SortFunc(s, func(a, b span) int { return cmp.Compare(a.from, b.from) })
+	}
 	return
 }
 
@@ -389,8 +474,19 @@ func readLibrary(path string, size int64) (l library, err error) {
 		names = append(names, k.named)
 	}
 	l.functions, l.variables, l.zeros, l.code, l.static = exported(whole, names...)
+	if l.rust = isRust(whole); l.rust {
+		l.mixers = mixers(whole)
+		for _, play := range rustPlays {
+			if !slices.ContainsFunc(play.numbers[:], func(n uint64) bool { return !bytes.Contains(whole, binary.LittleEndian.AppendUint64(nil, n)) }) {
+				l.makers = append(l.makers, maker{play.name, playful})
+			}
+		}
+		if slices.ContainsFunc(l.code, func(c part) bool { return xoshiro(whole[c.from:min(c.from+c.size, uint64(len(whole)))]) }) {
+			l.makers = append(l.makers, maker{"Rust's SmallRng", playful})
+		}
+	}
 	for _, sign := range signs {
-		if l.takes == "" && bytes.Contains(whole, []byte(sign)) {
+		if l.takes == "" && !(l.rust && slices.Contains(kernels, sign)) && bytes.Contains(whole, []byte(sign)) {
 			l.takes = sign
 		}
 	}
@@ -399,7 +495,8 @@ func readLibrary(path string, size int64) (l library, err error) {
 			l.takes = "a Mersenne Twister"
 		}
 	}
-	l.uses = bytes.Contains(whole, []byte("RAND_bytes")) || bytes.Contains(whole, []byte("RAND_priv_bytes"))
+	// What Rust makes of such bytes is in rand too, and AWS's kind of OpenSSL takes new ones each time.
+	l.uses = !l.rust && (bytes.Contains(whole, []byte("RAND_bytes")) || bytes.Contains(whole, []byte("RAND_priv_bytes")))
 	_, named := l.functions[makesKeys[0]]
 	l.unnamed = !named && bytes.Contains(whole, []byte("CTR-DRBG")) && slices.ContainsFunc(l.makers, isOpenSSL)
 	return l, nil
@@ -421,8 +518,12 @@ func (g *guard) learnMakers() {
 func (g *guard) judge(p *process) (knows map[string]bool, sure bool) {
 	knows = map[string]bool{}
 	all := g.makers(p)
+	still := quiet.MatchString(p.exe)
+	if still { // it may be written in Rust all the same, as Ubuntu's sleep
+		p.unknown = nil
+	}
 	for i, m := range all {
-		if slices.Contains(all[:i], m) {
+		if slices.Contains(all[:i], m) || still && m.is == playful {
 			continue
 		}
 		switch m.is {
@@ -446,5 +547,5 @@ func (g *guard) judge(p *process) (knows map[string]bool, sure bool) {
 		g.warn("process %d (%s): the agent does not know what %s may keep of the randomness taken", p.pid, filepath.Base(p.exe), strings.Join(slices.Compact(p.unknown), ", "))
 	}
 	p.node = knows["Node"]
-	return knows, len(all)+len(p.unknown) > 0 || !p.static || quiet.MatchString(p.exe)
+	return knows, len(all)+len(p.unknown) > 0 || p.rust || !p.static || still
 }

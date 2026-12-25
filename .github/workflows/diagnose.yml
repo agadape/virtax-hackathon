@@ -1,0 +1,47 @@
+name: diagnose
+on: { push: { branches: [diagnose] } }
+permissions: { contents: read }
+jobs:
+  pairs:
+    strategy: { fail-fast: false, max-parallel: 5, matrix: { n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] } }
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/virtax
+      - run: |
+          cat >repro.sh <<'END'
+          one=$1 two=$2   # two images the cluster has no disk of yet
+          disk() { vx disk from-image "$1" --name t --json | jq -r .id; }
+          runs() {
+            m=$(vx machine create "$1" --name t --json -- sleep 999 | jq -r .id)
+            timeout 20 vx machine wait "$m" running
+          }
+          for round in $(seq 60); do
+            disk "$one" > a &
+            disk "$two" > b &
+            wait
+            a=$(cat a) b=$(cat b)
+            vx disk wait "$a" && vx disk wait "$b" || break   # not made: another problem
+            if ! runs "$a"; then
+              echo "round $round: the disk is ready, the machine does not start"
+              vx machine get "$m"; vx disk get "$a"
+              c=$(disk "$one"); vx disk wait "$c"
+              runs "$c" || echo "nor does one from a later disk of the image"
+              break
+            fi
+            vx machine stop "$m" --force --wait; vx machine remove "$m"
+            vx disk remove "$a"; vx disk remove "$b"
+          done
+          END
+          . ~/virtax/env
+          vx version || vx --version
+          docker rm -f registry >/dev/null 2>&1 || true
+          IP=${IP:-$(hostname -I | cut -d' ' -f1)}
+          for i in busybox:1.37 alpine:3.22; do
+            docker pull -q $i; docker tag $i localhost:5000/${i%%:*}:1; docker push -q localhost:5000/${i%%:*}:1
+          done
+          # how far it came: the script says a word only when it goes wrong
+          bash -x repro.sh $IP:5000/busybox:1 $IP:5000/alpine:1 >said 2>trace || true
+          echo "RESULT rounds $(grep -c '^+ for round\|^+ wait$' trace), machines that ran $(grep -c 'machine wait' trace)"
+          sed 's/^/RESULT /' said | grep -v '^RESULT *$' | tail -20
