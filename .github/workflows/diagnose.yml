@@ -1,0 +1,19 @@
+name: diagnose
+on: { push: { branches: [diagnose] } }
+permissions: { contents: read }
+jobs:
+  example:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/virtax
+      - run: |
+          . ~/virtax/env
+          python3 - <<'PY'
+          import re
+          r = open('README.md').read()
+          open('cli/example.js', 'w').write(re.search(r"```js\n(.*?)```", r, re.S)[1])
+          PY
+          cat cli/example.js
+          cd cli; for i in $(seq 12); do node example.js > said || true; echo "RESULT $(tr '\n' ' ' < said)"; for m in $(vx machine list --json | jq -r '(.machines? // .)[]?.id'); do vx machine stop $m --force >/dev/null 2>&1 || true; done; done

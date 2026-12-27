@@ -181,10 +181,13 @@ const source = await start(client, {
   from: await client.image.oci("docker.io/library/redis:8-alpine"),
   services: [{ service: "forkaudit", config: {} }],
 });
-// ... until the program is as you want it copied
+// Let the program become what you want copies of. Here that is once it answers.
+const ask = async (machine, ...command) => Buffer.from((await client.machine.exec(machine, command)).output).toString().trim();
+while ((await ask(source, "redis-cli", "ping")) !== "PONG") await new Promise((again) => setTimeout(again, 200));
 const point = await client.machine.capture(source, {}, { wait: true });
 const copy = await fork(client, point, { name: "copy" });
-console.log((await report(client, copy)).state);
+console.log((await report(client, copy)).state); // protected
+for (const machine of [source, copy]) console.log(await ask(machine, "redis-cli", "ACL", "GENPASS")); // two passwords
 process.exit();
 ```
 
