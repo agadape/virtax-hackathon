@@ -139,6 +139,8 @@ The agent looks at every file of code that the application has loaded. A copy is
 - `partial`: there is something in it that takes randomness, and the agent does not know what it keeps. The copy runs, and the report names the file. With `strict` it does not run.
 - `refused`: there is a generator for keys and tokens that the agent does not know, such as Bun, Deno, BoringSSL, OpenSSL 1.1, a version of Node it was never tried on, or a Java it cannot read; or a repair failed, or the agent was not there when the machine was copied. The application stays frozen in that copy. The source goes on.
 
+**Do not take the snapshot while the program is still starting.** Copies made right after the machine began may be refused: the agent was not there yet, or Java had not set itself up. In [88 snapshots of four programs](https://github.com/agadape/virtax-hackathon/actions/runs/52090642799), 0 to 8 seconds after the start, Redis was refused only at 0 seconds, Tomcat up to 0.1 seconds, and Node and PostgreSQL never. The source goes on, and its next snapshot is looked at anew.
+
 A copy that does not run says why where its owner looks first, in `vx machine logs`, with a line that begins with `forkaudit: this copy does not run`. `forkaudit report` tells more, and ends with 1. With `{"refused": "end"}` the agent ends the frozen program instead. Then virtax stops the machine, or with `--when-it-ends restart` starts the program afresh in it, where nothing is left of what was copied in memory.
 
 ## Use it in a cluster
