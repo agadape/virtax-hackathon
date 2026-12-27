@@ -249,6 +249,8 @@ The real cost is in the source. virtax alone pauses it too, for a small program 
 
 The problem is known. Linux reseeds itself in a copied machine, [Brooker and others](https://arxiv.org/abs/2102.12892) described in 2021 why that does not reach the programs, and there are open proposals and reports at [OpenSSL](https://github.com/openssl/openssl/pull/33286), [Node](https://github.com/nodejs/node/issues/66880) and [Bun](https://github.com/oven-sh/bun/issues/47213). Those have each program or library learn that it was copied.
 
+Two other entries of this hackathon met it as well. [Ferry](https://github.com/iftikar0016/ferry), which carries running machines elsewhere, writes that the shop in its demo, a Node program that picks its customers at random, had the same ones in two visits: all 566 orders that were compared. [vxpg](https://github.com/gifarz/vxpg), which makes branches of PostgreSQL 17, gives `random()` a new seed in each, with an extension that it loads into PostgreSQL.
+
 What I did not find anywhere is a tool that does it from outside, for programs that know nothing of it, or a list of which well-known programs are affected. This is both, together with a check that anyone can run on a program of their own.
 
 Everything here was written during the hackathon, from 22 December 2026 on. The agent uses only Go's standard library, and the host tool only virtax's SDK.

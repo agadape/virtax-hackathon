@@ -12,6 +12,8 @@ import (
 	"time"
 )
 
+var inCopies = flag.Bool("copies", false, "hold them briefly, and look through their memory as a copy does")
+
 var soak = flag.Duration("soak", 0, "stop, scan, repair and let go the programs in other containers for so long")
 
 // makesKey asks what a program said last whether it makes RSA keys, and one now.
@@ -35,9 +37,12 @@ func TestSoak(t *testing.T) {
 		t.Skip("needs programs in other containers")
 	}
 	g := &guard{libraries: map[string]library{}}
+	if *inCopies {
+		g.config.Look = "copies"
+	}
 	numbers := regexp.MustCompile(`process \d+|at [0-9a-f]+`)
 	seen, rounds, refused, looks, live, lost, held, amid := map[string]int{}, 0, 0, 0, 0, 0, 0, 0
-	var freeze, scan, repair, longest float64
+	var freeze, scan, repair, longest, stood, stoodMost float64
 	type place struct {
 		pid  int
 		kind string
@@ -73,6 +78,13 @@ func TestSoak(t *testing.T) {
 		var rust []running
 		var java []javaRing
 		g.hold(start.Add(hookBudget))
+		brief := ms(g.since)
+		if g.unseen && g.report.State == "held" {
+			g.lookInCopy()
+		} else {
+			brief = 0
+		}
+		stood, stoodMost = stood+brief, max(stoodMost, brief)
 		if g.report.State == "held" {
 			for pid := range g.busy {
 				if makes, now := makesKey(pid); makes {
@@ -133,6 +145,9 @@ func TestSoak(t *testing.T) {
 		time.Sleep(time.Duration(rand.IntN(40)) * time.Millisecond)
 	}
 	n := float64(rounds)
+	if *inCopies {
+		fmt.Printf("SOAK the source would have stood still for %.1f ms on average, %.1f ms at most\n", stood/n, stoodMost)
+	}
 	if held > 0 {
 		fmt.Printf("SOAK it was held %d times, %d of them while a key was being made\n", held, amid)
 	}

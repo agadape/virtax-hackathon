@@ -66,7 +66,7 @@ async function test(t, say, made) {
   const problems = [], late = Boolean(t.env.LATE), states = t.states ?? ["protected"];
   const source = await start(client, {
     name: t.name, from: await client.image.oci(t.image), command: t.command, env: t.env, devices: devices(),
-    ...(t.memory ? { memory: t.memory } : {}), ...(t.whenItEnds ? { whenItEnds: t.whenItEnds } : {}), services: t.agent === false ? [] : [{ service: "forkaudit", config: t.config ?? {} }],
+    ...(t.memory ? { memory: t.memory } : {}), ...(t.whenItEnds ? { whenItEnds: t.whenItEnds } : {}), services: t.agent === false ? [] : [{ service: "forkaudit", config: { ...(process.env.LOOK ? { look: process.env.LOOK } : {}), ...t.config } }],
   });
   made.push(source);
   await sleep(8000);

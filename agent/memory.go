@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 )
 
@@ -65,6 +66,7 @@ type process struct {
 	strangers  []string // variables that may be a library's, with random bytes it keeps ready
 	static     bool     // it brings all its code, and nothing shows what that does
 	unread     []string // files it runs code from that cannot be read
+	until      time.Time // when to give up looking through it, if ever
 	unknown    []string // and those that take randomness, of which the agent does not know what they do with it
 }
 
@@ -216,7 +218,7 @@ func (p *process) each(parts spans, visit func(block)) (uint64, error) {
 		}()
 	}
 	for _, s := range parts {
-		for at := s.from; at < s.to; at += chunk {
+		for at := s.from; at < s.to && (p.until.IsZero() || time.Now().Before(p.until)); at += chunk {
 			work <- span{at, s.to}
 		}
 	}

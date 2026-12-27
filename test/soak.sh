@@ -2,6 +2,7 @@
 # a while: the program must go on, its data must stay whole, and no value may
 # come twice. No machine is needed for it.
 # usage: soak.sh <image> <program> <how long> [VARIABLE=value]...
+# With COPIES=1 the agent looks through their memory as with {"look": "copies"}.
 # With FINDS=kind the agent must have found and repaired such a generator.
 set -u
 image=$1 program=$2 long=$3; shift 3
@@ -16,7 +17,8 @@ sudo sysctl -qw kernel.core_pattern=/tmp/core.%p
 docker run -d --name app --ulimit core=-1 "${more[@]}" -e SRC="$(cat "test/$program")" "$image" \
   sh -c "$run 2>/tmp/errors; echo \"ended with \$?\" >>/tmp/errors; sleep 9999" >/dev/null || { echo "SOAK FAIL $image did not start"; exit 1; }
 sleep ${WAIT:-8}
-sudo agent/soak.test -test.run Soak -test.v -soak "$long" | tee /tmp/found; found=${PIPESTATUS[0]}
+copies=; for v in "$@"; do [ "$v" = COPIES=1 ] && copies=-copies; done
+sudo agent/soak.test -test.run Soak -test.v -soak "$long" $copies | tee /tmp/found; found=${PIPESTATUS[0]}
 for v in "$@"; do case $v in FINDS=*) grep -q "repaired map\[[^]]*${v#*=}:" /tmp/found || { echo "SOAK found no ${v#*=}"; found=1; } ;; esac; done
 sleep 1
 errors=$(docker exec app cat /tmp/errors)

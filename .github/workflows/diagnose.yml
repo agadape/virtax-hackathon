@@ -1,0 +1,72 @@
+name: look
+on: { push: { branches: [look] } }
+permissions: { contents: read }
+jobs:
+  code:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker run --rm -v "$PWD/agent:/src" -w /src -e CGO_ENABLED=0 golang:1.25 sh -c 'gofmt -d . ; go vet . && go test . && test -z "$(gofmt -l .)"'
+  soak:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: "node:20-alpine", program: app.js, how: CHURN=1 }
+          - { image: "node:24-alpine", program: app.js, how: BUSY=1 }
+          - { image: "node:26-alpine", program: app.js }
+          - { image: "node:26-alpine", program: app.js, how: BIG=2147483648 }
+          - { image: "node:26-alpine", program: hot.js }
+          - { image: "node:20-alpine", program: keys.js }
+          - { image: "node:26-alpine", program: keys.js }
+          - { image: "node:22-alpine", program: start.js }
+          - { image: "python:3.14-alpine", program: keys.py }
+          - { image: "python:3.14-alpine", program: app.py }
+          - { image: "redis:8-alpine", program: programs.sh, how: FINDS=redis }
+          - { image: "postgres:18-alpine", program: programs.sh, how: FINDS=postgres-random, wait: 20 }
+          - { image: "mysql:8.4", program: programs.sh, how: FINDS=mysql-rand, wait: 45 }
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker run --rm -v "$PWD/agent:/src" -w /src -e CGO_ENABLED=0 golang:1.25 go test -c -o soak.test .
+      - run: WAIT=${{ matrix.wait || 8 }} bash test/soak.sh ${{ matrix.image }} ${{ matrix.program }} 1m COPIES=1 ${{ matrix.how }}
+  pause:
+    strategy: { fail-fast: false, matrix: { n: [1, 2, 3, 4] } }
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/virtax
+      - run: |
+          . ~/virtax/env; ln -s ../cli/node_modules test/node_modules; lscpu | grep "Model name"
+          node test/pause.mjs ${{ matrix.n == 1 && 1 || matrix.n == 3 && 1 || 2 }}
+  machines:
+    strategy:
+      fail-fast: false
+      matrix:
+        only: ["node26,!late,!stranger,!keys,!starting,!big,!debian", "node26 late,node26 stranger,node26 keys", "node26 starting,node26 debian", "node26 big", "node24,node22", "node20", "python3.15,python3.12,python3.9", "python3.14", "rust", "java"]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/virtax
+
+      - name: Images whose program brings an OpenSSL of its own, or GnuTLS
+        run: |
+          printf 'FROM python:3.14-alpine\nRUN pip install -q cryptography\n' | docker build -q -t localhost:5000/python-cryptography:1 -
+          docker push -q localhost:5000/python-cryptography:1
+          printf 'FROM python:3.14-slim\nRUN apt-get update -qq && apt-get install -yqq libgnutls30t64\n' | docker build -q -t localhost:5000/python-gnutls:1 -
+          docker push -q localhost:5000/python-gnutls:1
+
+      - name: Images of a program in Rust and of one in Java
+        if: contains(matrix.only, 'rust') || contains(matrix.only, 'java')
+        run: bash test/images.sh ${{ contains(matrix.only, 'rust') && 'rust-alpine rust-debian rust-old' || 'java-8-jre java-17-jre-alpine java-25-jre-alpine' }}
+
+      - name: Fork real machines
+        timeout-minutes: 20
+        run: |
+          . ~/virtax/env
+          ln -s ../cli/node_modules test/node_modules
+          LOOK=copies node test/machines.mjs "${{ matrix.only }}" 1

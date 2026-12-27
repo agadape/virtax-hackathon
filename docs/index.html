@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>forkaudit: two copies, one password</title>
+<meta name="description" content="Copies of a running virtual machine go on to make the same passwords. See it with recorded values, and see it repaired.">
+<style>
+:root { --desk: #dfe5ee; --slip: #fbfcfe; --ink: #1b2a8c; --text: #16203f; --soft: #56618a; --rule: #c3cde0; --same: #c2262e; --own: #17694a; --on: #fff; }
+@media (prefers-color-scheme: dark) { :root { --desk: #0e1330; --slip: #171e45; --ink: #a9b8ff; --text: #e8ecff; --soft: #9aa5d1; --rule: #2d3870; --same: #ff8a86; --own: #7fdcb0; --on: #0e1330; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--desk); color: var(--text); font: 1.0625rem/1.55 "Avenir Next", "Segoe UI", system-ui, sans-serif; }
+main, footer { max-width: 66rem; margin: 0 auto; padding: 0 1.25rem; }
+main { padding-top: clamp(1.5rem, 5vw, 3.5rem); }
+h1 { font-size: clamp(1.9rem, 5vw, 3.1rem); line-height: 1.08; letter-spacing: -.025em; max-width: 17ch; margin: .4rem 0 1rem; text-wrap: balance; }
+h2 { font-size: 1.35rem; letter-spacing: -.01em; margin: 3.5rem 0 .6rem; }
+p { max-width: 62ch; margin: 0 0 1rem; }
+a { color: var(--ink); text-underline-offset: .18em; }
+.name { font-weight: 700; color: var(--ink); }
+fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: .4rem; }
+legend { float: left; margin-right: .5rem; color: var(--soft); padding: .4rem 0; min-width: 5.5rem; }
+label { cursor: pointer; }
+label span { display: block; padding: .4rem .85rem; border: 1px solid var(--rule); background: var(--slip); border-radius: .3rem; }
+input { position: absolute; opacity: 0; }
+input:checked + span { background: var(--ink); border-color: var(--ink); color: var(--on); }
+input:focus-visible + span, button:focus-visible, a:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.set { display: grid; gap: .6rem; margin: 2rem 0 1.25rem; }
+.slips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.slip { background: var(--slip); border: 1px solid var(--rule); border-radius: .3rem; padding: 1rem 1.1rem 1.1rem; min-width: 0; }
+.slip h3 { margin: 0; font-size: 1.05rem; }
+.slip p { margin: 0 0 .6rem; color: var(--soft); font-size: .95rem; }
+ol { list-style: none; margin: 0; padding: 0; min-height: 21.5rem; }
+li { font: .92rem/1.35 ui-monospace, "Cascadia Mono", Consolas, monospace; border-top: 1px solid var(--rule); padding: .5rem 0; overflow-wrap: anywhere; color: var(--ink); height: 4.3rem; overflow: hidden; }
+li.same { color: var(--same); }
+li.own { color: var(--own); }
+.act { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem 1.2rem; margin: 1.1rem 0 0; min-height: 3.2rem; }
+button { font: inherit; font-weight: 600; background: var(--ink); color: var(--on); border: 0; border-radius: .3rem; padding: .7rem 1.2rem; cursor: pointer; }
+button:hover { filter: brightness(1.12); }
+output { font-weight: 600; }
+output.same { color: var(--same); } output.own { color: var(--own); }
+.steps { counter-reset: s; max-width: 62ch; }
+.steps p { counter-increment: s; padding-left: 2rem; position: relative; }
+.steps p::before { content: counter(s); position: absolute; left: 0; font-weight: 700; color: var(--ink); }
+footer { color: var(--soft); font-size: .95rem; padding-top: 2.5rem; padding-bottom: 3rem; }
+@media (max-width: 34rem) { .slips { gap: .5rem; } .slip { padding: .75rem; } li { font-size: .78rem; height: 5.6rem; } ol { min-height: 28rem; } legend { float: none; width: 100%; padding: 0; } }
+@media (prefers-reduced-motion: no-preference) { li { animation: put .22s ease-out; } @keyframes put { from { transform: translateY(-.4rem); opacity: 0; } } }
+</style>
+<main>
+  <div class="name">forkaudit</div>
+  <h1>Two copies of one machine make the same password.</h1>
+  <p>virtax copies a running machine with its memory. The state of each random number generator is in that memory, so the copies go on to make the same “random” values. Give one to Alice and one to Bob, and ask both for something secret.</p>
+
+  <div class="set">
+    <fieldset id="programs"><legend>Program</legend></fieldset>
+    <fieldset id="ways"><legend>In it</legend>
+      <label><input type="radio" name="way" value="alone" checked><span>virtax alone</span></label>
+      <label><input type="radio" name="way" value="guarded"><span>with forkaudit</span></label>
+    </fieldset>
+  </div>
+  <div class="slips">
+    <section class="slip"><h3>Alice's copy</h3><p class="what"></p><ol id="alice"></ol></section>
+    <section class="slip"><h3>Bob's copy</h3><p class="what"></p><ol id="bob"></ol></section>
+  </div>
+  <div class="act"><button id="next" type="button">Ask both</button><output id="said" aria-live="polite"></output></div>
+  <p style="margin-top:1rem;color:var(--soft)">No machine runs behind this page. The values are what real copies answered, one after the other, <a id="run" href="https://github.com/agadape/virtax-hackathon/actions">in a run on GitHub</a>, and <a href="values.json">here are all of them</a>.</p>
+
+  <h2>What forkaudit does about it</h2>
+  <div class="steps">
+    <p>It holds the program still just before virtax takes the snapshot, and finds the generators in its memory. The program is not changed and need not know.</p>
+    <p>In each copy it gives every generator fresh state before anything of the program runs.</p>
+    <p>If it does not know a generator that makes keys, that copy does not run, and says why.</p>
+  </div>
+  <p><a href="https://github.com/agadape/virtax-hackathon#prove-it">Run it yourself on GitHub, without a server</a>, or read <a href="https://github.com/agadape/virtax-hackathon#how-it-works">how it works</a> and <a href="https://github.com/agadape/virtax-hackathon#what-it-does-not-do">what it does not do</a>.</p>
+</main>
+<footer>Made for the virtax holiday hackathon, December 2026.</footer>
+<script type="module">
+const $ = (id) => document.getElementById(id), data = await (await fetch("values.json")).json();
+let shown = 0;
+$("programs").insertAdjacentHTML("beforeend", data.programs.map((p, i) => `<label><input type="radio" name="program" value="${i}"${i ? "" : " checked"}><span>${p.name}</span></label>`).join(""));
+if (data.run) $("run").href += `/runs/${data.run}`;
+const chosen = (name) => document.querySelector(`input[name=${name}]:checked`).value;
+const now = () => { const p = data.programs[chosen("program")]; return { p, r: p[chosen("way")] }; };
+function clear() {
+  shown = 0;
+  const { p } = now();
+  for (const id of ["alice", "bob"]) $(id).replaceChildren();
+  for (const e of document.querySelectorAll(".what")) e.textContent = `${p.name}, ${p.value}`;
+  $("next").textContent = "Ask both"; $("said").textContent = ""; $("said").className = "";
+}
+function ask() {
+  const { r } = now();
+  if (shown === r.alice.length) return clear();
+  const same = r.alice[shown] === r.bob[shown];
+  for (const id of ["alice", "bob"]) {
+    const li = document.createElement("li");
+    li.textContent = r[id][shown]; li.className = same ? "same" : "own";
+    $(id).prepend(li);
+    while ($(id).children.length > 5) $(id).lastChild.remove();
+  }
+  shown++;
+  const alike = r.alice.slice(0, shown).filter((v, i) => v === r.bob[i]).length;
+  $("said").textContent = `${alike} of ${shown} the same`; $("said").className = alike ? "same" : "own";
+  $("next").textContent = shown === r.alice.length ? "Start again" : "Ask both again";
+}
+$("next").addEventListener("click", ask);
+document.addEventListener("change", () => { clear(); ask(); });
+clear(); ask();
+</script>
+</html>

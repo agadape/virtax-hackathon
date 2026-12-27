@@ -17,6 +17,7 @@ const (
 	hookBudget   = 4 * time.Second // init waits 5 s for a hook, then the snapshot is taken without its answer
 	freezeBudget = 500 * time.Millisecond
 	reseedBudget = 3 * time.Second
+	aheadBudget  = 2 * time.Second // to look while the application runs, which must be held before the hook's time is over
 	// A machine is let go after this when nothing says that the snapshot is taken:
 	// long after it, for virtax takes it as soon as the hook answers.
 	unattended = 15 * time.Second
@@ -33,6 +34,9 @@ type config struct {
 	// What becomes of the application in a copy that must not run: with "end" it is
 	// ended, and else it stays frozen, so that one can look at it.
 	Refused string `json:"refused"`
+	// Where the memory is looked through: with "copies" in each copy, so that the
+	// machine that is captured need not stand still for it.
+	Look string `json:"look"`
 }
 
 // report is what the agent did, for the host and for people.
@@ -51,6 +55,7 @@ type report struct {
 	Processes int            `json:"processes"`
 	Looks     int            `json:"looks"` // how often it was stopped to find a good moment
 	ScannedMB int            `json:"scannedMB"`
+	AheadMs   float64        `json:"aheadMs,omitempty"` // for how long it was looked through while the application ran
 	HeldAt    int64          `json:"heldAt,omitempty"` // when it was stopped for the snapshot, in ms since 1970
 	HeldMs    float64        `json:"heldMs,omitempty"` // and for how long, in the machine that was captured
 	FreezeMs  float64        `json:"freezeMs"`
@@ -71,6 +76,7 @@ type guard struct {
 	busy   map[int]nature // by pid, of those where a thread may be at a bad moment
 	java   bool           // there is one
 	forked bool           // this memory was copied since it was held
+	unseen bool           // it was held without a look through all of its memory: each copy has to
 
 	libraryMu sync.Mutex
 	libraries map[string]library // by file
@@ -119,7 +125,7 @@ func (g *guard) beforeCapture() {
 	if g.forked && g.report.State == "refused" {
 		return // a copy of an unsafe copy is no safer
 	}
-	g.forked, g.sign, g.report = false, signNow(), report{State: "held"}
+	g.forked, g.unseen, g.sign, g.report = false, false, signNow(), report{State: "held"}
 	g.save()
 	g.holds++
 	go g.letGo(g.holds, g.sign)
@@ -133,6 +139,10 @@ func (g *guard) beforeCapture() {
 // looking by themselves, where nothing of the application runs before that is done.
 func (g *guard) hold(deadline time.Time) {
 	last := deadline.Add(-freezeBudget)
+	if g.config.Look == "copies" {
+		g.holdBriefly(deadline, last)
+		return
+	}
 	for looks := 1; ; looks++ {
 		wait := g.look(deadline)
 		g.report.Looks = looks
@@ -161,6 +171,60 @@ func (g *guard) hold(deadline time.Time) {
 	}
 }
 
+// holdBriefly looks for the generators while the application runs, which may miss
+// some, or take for one what no longer is. That serves only to know a good moment.
+// There it is held, and lookInCopy finds what is really there.
+func (g *guard) holdBriefly(deadline, last time.Time) {
+	start := time.Now()
+	g.report.Found = map[string]int{}
+	g.held, g.busy, g.java, g.unseen = nil, map[int]nature{}, false, true
+	for _, pid := range applicationPids() {
+		if p, err := open(pid); err == nil {
+			p.until = start.Add(aheadBudget)
+			targets, _, _, _, _ := g.find(p)
+			g.held, g.busy[pid] = append(g.held, targets...), p.nature
+			p.mem.Close()
+		}
+	}
+	ahead, found := ms(start), g.byProcess()
+	for looks := 1; ; looks++ {
+		g.report = report{State: "held", AheadMs: ahead, Looks: looks}
+		mark, err := lastKernelMessage()
+		if err != nil {
+			g.refuse("the kernel log cannot be read: %v", err)
+		}
+		g.mark, g.since = mark, time.Now()
+		pids, err := freeze(deadline)
+		g.report.HeldAt, g.report.FreezeMs, g.report.Processes = time.Now().UnixMilli(), ms(g.since), len(pids)
+		if err != nil {
+			g.refuse("the application cannot be frozen: %v", err)
+			return
+		}
+		again := false
+		for _, pid := range pids {
+			if p, err := open(pid); err == nil {
+				p.nature = g.busy[pid] // of one that is new nothing is known yet
+				again = p.inUse(found[pid]) != "" || p.making != "" || again
+				p.mem.Close()
+			}
+		}
+		if !again || time.Now().After(last) || thaw() != nil {
+			return
+		}
+		time.Sleep(soon)
+	}
+}
+
+// lookInCopy looks through all of the memory in a copy, where the application is
+// as it was when it was held. There is no other moment to wait for any more.
+func (g *guard) lookInCopy() {
+	was, mark := g.report, g.mark
+	g.look(time.Now().Add(hookBudget))
+	g.mark, g.unseen = mark, false
+	g.report.Copy, g.report.Looks = was.Copy, was.Looks
+	g.report.AheadMs, g.report.HeldAt, g.report.FreezeMs, g.report.ReseedMs = was.AheadMs, was.HeldAt, was.FreezeMs, was.ReseedMs
+}
+
 // byProcess is all that was found, by process.
 func (g *guard) byProcess() map[int][]target {
 	all := map[int][]target{}
@@ -168,6 +232,28 @@ func (g *guard) byProcess() map[int][]target {
 		all[t.pid] = append(all[t.pid], t)
 	}
 	return all
+}
+
+// find is what the agent knows of one process, and every generator in it.
+func (g *guard) find(p *process) (targets []target, knows map[string]bool, sure bool, read uint64, err error) {
+	knows, sure = g.judge(p)
+	targets, read, err = p.scan()
+	p.javaSeeds(targets)
+	for _, k := range p.keeps {
+		if t, sure := p.kept(k); t != nil {
+			targets = append(targets, *t)
+		} else if !sure {
+			g.warn("process %d (%s): the agent did not find what %s keeps", p.pid, filepath.Base(p.exe), k.kind)
+		}
+	}
+	for _, c := range p.cLibraries {
+		random, sure := p.cRandom(c)
+		targets = append(targets, random...)
+		if !sure {
+			g.warn("process %d (%s): the agent did not find what random() of its C library keeps", p.pid, filepath.Base(p.exe))
+		}
+	}
+	return
 }
 
 // look freezes the application and finds its generators. It answers how long to
@@ -198,24 +284,8 @@ func (g *guard) look(deadline time.Time) (wait time.Duration) {
 			g.refuse("process %d cannot be read: %v", pid, err)
 			continue
 		}
-		knows, sure := g.judge(p)
+		targets, knows, sure, read, err := g.find(p)
 		g.java = g.java || p.java != nil
-		targets, read, err := p.scan()
-		p.javaSeeds(targets)
-		for _, k := range p.keeps {
-			if t, sure := p.kept(k); t != nil {
-				targets = append(targets, *t)
-			} else if !sure {
-				g.warn("process %d (%s): the agent did not find what %s keeps", pid, filepath.Base(p.exe), k.kind)
-			}
-		}
-		for _, c := range p.cLibraries {
-			random, sure := p.cRandom(c)
-			targets = append(targets, random...)
-			if !sure {
-				g.warn("process %d (%s): the agent did not find what random() of its C library keeps", pid, filepath.Base(p.exe))
-			}
-		}
 		use := p.inUse(targets)
 		if len(targets)+len(p.keys)+len(p.unnamed)+len(p.mixers) > 0 || p.java != nil {
 			g.busy[pid] = p.nature
@@ -311,6 +381,12 @@ func (g *guard) afterFork() {
 	g.report.ReseedMs = ms(start)
 	if err != nil {
 		g.refuse("%v", err)
+	}
+	if g.report.State == "refused" {
+		return
+	}
+	if g.unseen {
+		g.lookInCopy()
 	}
 	if g.report.State == "refused" {
 		return
