@@ -35,6 +35,7 @@ need=(openssh-server jq curl)
 command -v docker >/dev/null || need+=(docker.io)
 command -v node >/dev/null && command -v npm >/dev/null || need+=(nodejs npm)
 sudo apt-get update -qq
+[ -e "/lib/modules/$(uname -r)/build" ] || need+=("linux-headers-$(uname -r)") # virtax builds its module with them
 sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq "${need[@]}" >/dev/null
 docker=docker; docker info >/dev/null 2>&1 || docker="sudo docker"
 me=$(id -un)
@@ -54,7 +55,8 @@ again $docker push -q localhost:5000/forkaudit:1
 (cd cli && again npm install --no-audit --no-fund --loglevel error)
 
 say "A way in for virtax's installer"
-sudo systemctl start ssh
+# Some machines have their own way to start one, or none.
+sudo systemctl start ssh 2>/dev/null || ssh-keyscan "$ip" 2>/dev/null | grep -q . || { echo "no SSH server answers at $ip, and virtax's installer comes in through one"; exit 1; }
 chmod go-w "$HOME"
 install -d -m 700 ~/.ssh
 [ -f ~/.ssh/id_ed25519 ] || ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519
@@ -63,8 +65,11 @@ chmod 600 ~/.ssh/authorized_keys
 ssh-keyscan -H "$ip" >>~/.ssh/known_hosts 2>/dev/null
 ssh -o BatchMode=yes "$me@$ip" 'sudo -n true' || { echo "$me must be able to use sudo without a password"; exit 1; }
 sudo sysctl -qw net.ipv4.conf.all.rp_filter=2 net.ipv4.ip_forward=1
-sudo iptables -I FORWARD -s 10.64.0.0/10 -j ACCEPT
-sudo iptables -I FORWARD -d 10.64.0.0/10 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+# The machines' addresses, which must not be this computer's own network.
+block=10.64.0.0/10
+if [[ $ip =~ ^10\.([0-9]+)\. ]] && ((BASH_REMATCH[1] >= 64 && BASH_REMATCH[1] < 128)); then block=10.128.0.0/10; fi
+sudo iptables -I FORWARD -s $block -j ACCEPT
+sudo iptables -I FORWARD -d $block -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
 
 say "virtax $VIRTAX_VERSION"
 mkdir -p ~/virtax
@@ -75,7 +80,7 @@ mkdir -p ~/virtax
   curl -fsSL --retry 5 "$releases/releases/$VIRTAX_VERSION/SHA256SUMS" | grep " $file\$" | sha256sum -c
   install -m 755 $file virtax-install
   [ -f cluster.toml ] || ./virtax-install init --example single-node
-  sed -i "s/ubuntu@192\.0\.2\.10/$me@$ip/; s/192\.0\.2\.10/$ip/g; s/^outside = .*/outside = \"$card\"/" cluster.toml
+  sed -i "s/ubuntu@192\.0\.2\.10/$me@$ip/; s/192\.0\.2\.10/$ip/g; s/^outside = .*/outside = \"$card\"/; s|^# addresses = \"10\.64\.0\.0/10\"|addresses = \"$block\"|" cluster.toml
   grep -q '^name = "forkaudit"' cluster.toml || cat >>cluster.toml <<'TOML'
 
 [[cluster.guest_services]]
