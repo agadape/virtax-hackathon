@@ -1,0 +1,14 @@
+# What setup.sh refuses on a computer that lacks something, and that it works after that.
+name: setup
+on: workflow_dispatch
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    strategy: { fail-fast: false, matrix: { on: [ubuntu-26.04, ubuntu-22.04, ubuntu-24.04-arm] } }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: test/setup.sh
