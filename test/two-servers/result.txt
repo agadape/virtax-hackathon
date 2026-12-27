@@ -1,0 +1,35 @@
+NAME      KIND     ARCHITECTURE  ADDRESS     MEMBERSHIP  PLACEMENT  HEALTH  BUILD             RULES
+ctl-0     control  x86-64        10.200.0.1                                 517bf4dd52412aa4  5-12
+worker-0  worker   x86-64        10.200.0.2  serving     included   alive   517bf4dd52412aa4  5-12
+worker-1  worker   x86-64        10.200.0.3  serving     included   alive   517bf4dd52412aa4  5-12
+ok    redis:8-alpine virtax alone   copies on both: snapshot on worker-0, copies on worker-0 and worker-1 and worker-1: 4 values COPIED (/new password) [started in 39, 1055, 68 ms] 
+ok    redis:8-alpine with forkaudit copies on both: snapshot on worker-0, copies on worker-0 and worker-1 and worker-1: all their own [started in 201, 1273, 176 ms] protected protected protected
+      redis:8-alpine moved to worker-1 while it ran, and answers
+ok    redis:8-alpine with forkaudit after the move: snapshot on worker-1, copies on worker-0 and worker-1: all their own [started in 626, 188 ms] protected protected
+      redis:8-alpine slept, woke on worker-0, and answers
+ok    redis:8-alpine with forkaudit after its sleep: snapshot on worker-0, copies on worker-1 and worker-0: all their own [started in 1601, 184 ms] protected protected
+ok    node:24-alpine virtax alone   copies on both: snapshot on worker-0, copies on worker-0 and worker-1 and worker-1: 12 values COPIED (/uuid, /bytes, /math) [started in 37, 1260, 67 ms] 
+ok    node:24-alpine with forkaudit copies on both: snapshot on worker-0, copies on worker-0 and worker-1 and worker-1: all their own [started in 220, 1396, 216 ms] protected protected protected
+      node:24-alpine moved to worker-1 while it ran, and answers
+ok    node:24-alpine with forkaudit after the move: snapshot on worker-1, copies on worker-0 and worker-1: all their own [started in 587, 191 ms] protected protected
+      node:24-alpine slept, woke on worker-0, and answers
+ok    node:24-alpine with forkaudit after its sleep: snapshot on worker-0, copies on worker-1 and worker-0: all their own [started in 1751, 261 ms] protected protected
+ok    tomcat:11-jre21-temurin virtax alone   copies on both: snapshot on worker-0, copies on worker-0 and worker-1 and worker-1: 4 values COPIED (/session) [started in 34, 1516, 93 ms] 
+ok    tomcat:11-jre21-temurin with forkaudit copies on both: snapshot on worker-0, copies on worker-0 and worker-1 and worker-1: all their own [started in 205, 1952, 276 ms] partial partial partial
+      tomcat:11-jre21-temurin moved to worker-1 while it ran, and answers
+ok    tomcat:11-jre21-temurin with forkaudit after the move: snapshot on worker-1, copies on worker-0 and worker-1: all their own [started in 794, 191 ms] partial partial
+      tomcat:11-jre21-temurin slept, woke on worker-0, and answers
+ok    tomcat:11-jre21-temurin with forkaudit after its sleep: snapshot on worker-0, copies on worker-1 and worker-0: all their own [started in 2354, 192 ms] partial partial
+ok    postgres:18-alpine virtax alone   copies on both: snapshot on worker-0, copies on worker-0 and worker-1 and worker-1: 12 values COPIED (/open connection/gen_random_uuid, /open connection/gen_random_bytes, /open connection/random) [started in 37, 1074, 83 ms] 
+ok    postgres:18-alpine with forkaudit copies on both: snapshot on worker-0, copies on worker-0 and worker-1 and worker-1: all their own [started in 237, 1477, 280 ms] protected protected protected
+      postgres:18-alpine moved to worker-1 while it ran, and answers
+ok    postgres:18-alpine with forkaudit after the move: snapshot on worker-1, copies on worker-0 and worker-1: all their own [started in 679, 255 ms] protected protected
+      postgres:18-alpine slept, woke on worker-0, and answers
+ok    postgres:18-alpine with forkaudit after its sleep: snapshot on worker-0, copies on worker-1 and worker-0: all their own [started in 1756, 214 ms] protected protected
+ok    mysql:8.4 virtax alone   copies on both: snapshot on worker-0, copies on worker-0 and worker-1 and worker-1: 8 values COPIED (/rand, /random_bytes) [started in 44, 3276, 69 ms] 
+ok    mysql:8.4 with forkaudit copies on both: snapshot on worker-0, copies on worker-0 and worker-1 and worker-1: all their own [started in 202, 3652, 222 ms] protected protected protected
+      mysql:8.4 moved to worker-1 while it ran, and answers
+ok    mysql:8.4 with forkaudit after the move: snapshot on worker-1, copies on worker-0 and worker-1: all their own [started in 984, 243 ms] protected protected
+      mysql:8.4 slept, woke on worker-0, and answers
+ok    mysql:8.4 with forkaudit after its sleep: snapshot on worker-0, copies on worker-1 and worker-0: all their own [started in 4375, 199 ms] protected protected
+ENDED: all as expected

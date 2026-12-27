@@ -1,0 +1,41 @@
+# Two workers, on two computers that reach each other as 10.200.0.x. Both trust the
+# certificate of store.js, and know it as store.test.
+[release]
+version = "0.1.23"
+
+[cluster]
+name_servers = ["1.1.1.1", "8.8.8.8"]
+addresses = "10.128.0.0/10"
+
+[cluster.worker]
+outside = "eth0"
+
+[cluster.worker.storage.pools.data]
+store = "s3"
+endpoint = "https://store.test:9443"
+bucket = "pool"
+prefix = "two/data"
+region = "us-east-1"
+size = "1TiB"
+key = { id = "<id>", secret = "<secret>" }
+
+[[cluster.guest_services]]
+name = "forkaudit"
+image = "ghcr.io/agadape/forkaudit:1.1.0"
+command = ["/agent"]
+hooks = ["before-capture", "after-start-from-point", "after-wake"]
+
+[[control]]
+name = "ctl-0"
+ssh = "boxd@10.200.0.1"
+at = "10.200.0.1"
+
+[[worker]]
+name = "worker-0"
+ssh = "boxd@10.200.0.2"
+at = "10.200.0.2"
+
+[[worker]]
+name = "worker-1"
+ssh = "boxd@10.200.0.3"
+at = "10.200.0.3"

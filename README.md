@@ -22,7 +22,7 @@ This is not a bug in virtax. It tells the kernel of each copy that it was copied
 
 ## Prove it
 
-**On GitHub, without a server.** Fork this repository, open Actions and allow workflows there, choose `prove` and press "Run workflow". It turns a fresh runner into a virtax cluster of one, does the above, and then compares what copies of five programs give, with virtax alone and with forkaudit. It took 8 to 13 minutes each time, and ends with `PROVEN` or with what was not. [This is what it looks like](https://github.com/agadape/virtax-hackathon/actions/runs/52092588990).
+**On GitHub, without a server.** Fork this repository, open Actions and allow workflows there, choose `prove` and press "Run workflow". It turns a fresh runner into a virtax cluster of one, does the above, and then compares what copies of five programs give, with virtax alone and with forkaudit. It took 8 to 13 minutes each time, and ends with `PROVEN` or with what was not. [This is what it looks like](https://github.com/agadape/virtax-hackathon/actions/runs/52113816895).
 
 **On a computer of your own**, with Ubuntu 26.04, KVM, 8 GB of memory, 32 GB free on the disk and a user with `sudo` without a password, that you can throw away afterwards, for it installs virtax and changes the network settings. Ubuntu 24.04 does as well, with a kernel of 6.17 or later, such as that of `linux-generic-hwe-24.04`, and Node 22 or later. So does a machine of [boxd](https://boxd.sh) as it comes. The script looks for all of that before it installs anything:
 
@@ -206,15 +206,16 @@ The service takes three settings, as in `--config 'forkaudit={"strict":true}'`. 
 
 ## How it was tested
 
-Everything ran on GitHub's free runners, with virtax 0.1.23 on nested KVM. The numbers are from commit `4478f84`.
+All but the last line ran on GitHub's free runners, with virtax 0.1.23 on nested KVM. The last ran on two machines of boxd, of 8 and 2 processors, with the published image, and with a small store of our own as the storage that virtax wants both to share. The numbers are from commit `4478f84`.
 
 | | What it does | Result |
 |---|---|---|
 | [`machines`](https://github.com/agadape/virtax-hackathon/actions/runs/52082241499) | 43 cases on real machines, each with a source and three copies: Node 20 to 26, Python 3.9 to 3.15, Rust, Java 8 to 25, threads and child processes that come and go, 4 GiB of memory, RSA keys being made, and what must be refused | 43 of 43 as expected. In 37 cases with the agent none of 457,919 values was copied. In the three with Java only `Math.random()` was, of which the agent warned. In one more it was told to leave Python's `random` as it was, and did. In the two cases without it 24,705 of 34,916 were |
 | [`soak`](https://github.com/agadape/virtax-hackathon/actions/runs/52082238789) | holds, reads, repairs and lets go a running program in a container, thousands of times. The program must not crash, its data must stay whole, and no value may come twice | 74 of 74 jobs, 130,735 rounds with 39 million values, no repair lost |
 | [`check`](https://github.com/agadape/virtax-hackathon/actions/runs/52082248001), [`census`](https://github.com/agadape/virtax-hackathon/actions/runs/52082253698) | the two tables above | 21 of 21 jobs |
-| [`prove`](https://github.com/agadape/virtax-hackathon/actions/runs/52092588990) | all of it from nothing, as above | proven, as in the 9 runs before it |
-| [`setup`](https://github.com/agadape/virtax-hackathon/actions/runs/52092583666) | `setup.sh` on computers that lack something: KVM, memory, disk, `sudo`, SSH, a new enough Node or kernel, an x86-64 processor, a free port | refused with the reason in all 11 cases, and it worked once the computer had it all |
+| [`prove`](https://github.com/agadape/virtax-hackathon/actions/runs/52113816895) | all of it from nothing, as above | proven, as in the 10 runs before it |
+| [`setup`](https://github.com/agadape/virtax-hackathon/actions/runs/52113812067) | `setup.sh` on computers that lack something: KVM, memory, disk, `sudo`, SSH, a new enough Node or kernel, an x86-64 processor, a free port | refused with the reason in all 11 cases, and it worked once the computer had it all |
+| [`two-servers`](test/two-servers/result.txt) | copies on another server than the snapshot was taken on, for Redis, Node, Tomcat, PostgreSQL and MySQL. Then again after the source moved to the other server while it ran, and after it slept and woke on the first | no value copied with the agent, all copied that were expected to be without it |
 
 One good run says little about what is rare, so the same things are done many times. That found most of what was wrong with the agent: a write into the memory of a thread that had just ended, a `Math.random` seed that one time in 32,768 was taken for something else, and functions that make keys in Node 20, 22 and 24 which the agent did not see.
 
