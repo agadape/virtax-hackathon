@@ -24,7 +24,7 @@ This is not a bug in virtax. It tells the kernel of each copy that it was copied
 
 **On GitHub, without a server.** Fork this repository, open Actions and allow workflows there, choose `prove` and press "Run workflow". It turns a fresh runner into a virtax cluster of one, does the above, and then compares what copies of five programs give, with virtax alone and with forkaudit. It took 8 to 13 minutes each time, and ends with `PROVEN` or with what was not. [This is what it looks like](https://github.com/agadape/virtax-hackathon/actions/runs/52092588990).
 
-**On a computer of your own**, with Ubuntu 26.04, KVM, 8 GB of memory, 32 GB free on the disk and a user with `sudo` without a password, that you can throw away afterwards, for it installs virtax and changes the network settings. Ubuntu 24.04 does as well, if you put Node 22 or later on it first. The script looks for all of that before it installs anything:
+**On a computer of your own**, with Ubuntu 26.04, KVM, 8 GB of memory, 32 GB free on the disk and a user with `sudo` without a password, that you can throw away afterwards, for it installs virtax and changes the network settings. Ubuntu 24.04 does as well, with a kernel of 6.17 or later, such as that of `linux-generic-hwe-24.04`, and Node 22 or later. So does a machine of [boxd](https://boxd.sh) as it comes. The script looks for all of that before it installs anything:
 
 ```
 git clone https://github.com/agadape/virtax-hackathon && cd virtax-hackathon
@@ -214,7 +214,7 @@ Everything ran on GitHub's free runners, with virtax 0.1.23 on nested KVM. The n
 | [`soak`](https://github.com/agadape/virtax-hackathon/actions/runs/52082238789) | holds, reads, repairs and lets go a running program in a container, thousands of times. The program must not crash, its data must stay whole, and no value may come twice | 74 of 74 jobs, 130,735 rounds with 39 million values, no repair lost |
 | [`check`](https://github.com/agadape/virtax-hackathon/actions/runs/52082248001), [`census`](https://github.com/agadape/virtax-hackathon/actions/runs/52082253698) | the two tables above | 21 of 21 jobs |
 | [`prove`](https://github.com/agadape/virtax-hackathon/actions/runs/52092588990) | all of it from nothing, as above | proven, as in the 9 runs before it |
-| [`setup`](https://github.com/agadape/virtax-hackathon/actions/runs/52092583666) | `setup.sh` on computers that lack something: KVM, memory, disk, `sudo`, SSH, a new enough Node or Ubuntu, an x86-64 processor, a free port | refused with the reason in all 11 cases, and it worked once the computer had it all |
+| [`setup`](https://github.com/agadape/virtax-hackathon/actions/runs/52092583666) | `setup.sh` on computers that lack something: KVM, memory, disk, `sudo`, SSH, a new enough Node or kernel, an x86-64 processor, a free port | refused with the reason in all 11 cases, and it worked once the computer had it all |
 
 One good run says little about what is rare, so the same things are done many times. That found most of what was wrong with the agent: a write into the memory of a thread that had just ended, a `Math.random` seed that one time in 32,768 was taken for something else, and functions that make keys in Node 20, 22 and 24 which the agent did not see.
 

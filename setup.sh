@@ -18,8 +18,8 @@ why="$(id -un) must be able to use sudo without a password: virtax's installer d
 sudo modprobe kvm_intel 2>/dev/null || sudo modprobe kvm_amd 2>/dev/null || true
 why="this is no x86-64 computer, and the agent was never tried on another" fits [ "$(uname -m)" = x86_64 ]
 why="there is no /dev/kvm: this computer cannot run virtual machines" fits [ -e /dev/kvm ]
-libc=$(getconf GNU_LIBC_VERSION | tr -dc 0-9.)
-why="its C library is glibc $libc, and virtax needs 2.39 or later: that is Ubuntu 24.04 or 26.04" fits [ "$(printf '%s\n' 2.39 "$libc" | sort -V | head -1)" = 2.39 ]
+kernel=$(uname -r)
+why="this computer runs kernel $kernel, and virtax needs 6.17 or later: Ubuntu 26.04 has it, and 24.04 with linux-generic-hwe-24.04" fits [ "$(printf '%s\n' 6.17 "${kernel%%-*}" | sort -V | head -1)" = 6.17 ]
 # virtax keeps 20 GB of the disk free. With less its storage only waits, and a
 # machine that is made never starts and never says why.
 room() { df --output=avail -BG /var/lib | tr -dc 0-9; }
@@ -53,14 +53,21 @@ me=$(id -un)
 read -r ip card < <(ip -j route get 1.1.1.1 | jq -r '.[0] | "\(.prefsrc) \(.dev)"')
 
 say "A way in for virtax's installer"
-# Some machines have their own way to start one, or none.
-sudo systemctl start ssh 2>/dev/null || ssh-keyscan "$ip" 2>/dev/null | grep -q . || { echo "no SSH server answers at $ip, and virtax's installer comes in through one" >&2; exit 1; }
+answers() { [ -n "$(ss -Hltn 'sport = :22')" ]; } # to call it often would have it shut this computer out for a while
+sudo systemctl start ssh 2>/dev/null || true
+if ! answers; then
+  # A machine of boxd has none inside. This one is for this computer alone, and gone at its next start.
+  sudo install -d -m 755 /run/sshd
+  sudo systemd-run -q --collect --unit=forkaudit-sshd /usr/sbin/sshd -D -o ListenAddress="$ip" -o AllowUsers="$me@$ip" -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no || true
+  for wait in 1 1 2 3; do sleep $wait; ! answers || break; done
+fi
+answers || { echo "no SSH server answers at $ip, and virtax's installer comes in through one" >&2; exit 1; }
 chmod go-w "$HOME"
 install -d -m 700 ~/.ssh
 [ -f ~/.ssh/id_ed25519 ] || ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519
 grep -qsFf ~/.ssh/id_ed25519.pub ~/.ssh/authorized_keys || cat ~/.ssh/id_ed25519.pub >>~/.ssh/authorized_keys
 chmod 600 ~/.ssh/authorized_keys
-ssh-keyscan -H "$ip" >>~/.ssh/known_hosts 2>/dev/null
+ssh-keyscan -H "$ip" >>~/.ssh/known_hosts 2>/dev/null || true
 ssh -o BatchMode=yes "$me@$ip" 'sudo -n true' || { echo "$me cannot sign in at $ip with the key in ~/.ssh, or not use sudo there" >&2; exit 1; }
 
 say "The agent, and a registry for its image"
