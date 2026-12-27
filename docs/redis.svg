@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 372" role="img" aria-label="With virtax alone two copies of Redis make the same new password, and Alice reads Bob's data with hers. With forkaudit each makes its own, and Bob's Redis refuses Alice.">
+<style>text{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;fill:#c9d1e8;white-space:pre}.h{fill:#fff;font-weight:700}.s{fill:#ff8a86}.o{fill:#7fdcb0}.n{fill:#8d98bd;font-size:12px}@media(prefers-reduced-motion:no-preference){@keyframes a1{0%,3.43%{opacity:0}3.44%,100%{opacity:1}}#l1{animation:a1 23.3s infinite}@keyframes a2{0%,3.43%{opacity:0}3.44%,100%{opacity:1}}#l2{animation:a2 23.3s infinite}@keyframes a3{0%,40.73%{opacity:0}40.74%,100%{opacity:1}}#l3{animation:a3 23.3s infinite}@keyframes a4{0%,40.73%{opacity:0}40.74%,100%{opacity:1}}#l4{animation:a4 23.3s infinite}@keyframes a5{0%,40.82%{opacity:0}40.83%,100%{opacity:1}}#l5{animation:a5 23.3s infinite}@keyframes a6{0%,42.15%{opacity:0}42.16%,100%{opacity:1}}#l6{animation:a6 23.3s infinite}@keyframes a7{0%,60.00%{opacity:0}60.01%,100%{opacity:1}}#l7{animation:a7 23.3s infinite}@keyframes a8{0%,60.00%{opacity:0}60.01%,100%{opacity:1}}#l8{animation:a8 23.3s infinite}@keyframes a9{0%,60.09%{opacity:0}60.10%,100%{opacity:1}}#l9{animation:a9 23.3s infinite}@keyframes a10{0%,60.09%{opacity:0}60.10%,100%{opacity:1}}#l10{animation:a10 23.3s infinite}@keyframes a11{0%,60.09%{opacity:0}60.10%,100%{opacity:1}}#l11{animation:a11 23.3s infinite}@keyframes a12{0%,60.09%{opacity:0}60.10%,100%{opacity:1}}#l12{animation:a12 23.3s infinite}@keyframes a13{0%,61.37%{opacity:0}61.38%,100%{opacity:1}}#l13{animation:a13 23.3s infinite}@keyframes p{0%{width:0}61.37%,100%{width:940px}}#p{animation:p 23.3s linear infinite}}</style>
+<rect width="940" height="372" rx="8" fill="#0e1330"/>
+<text class="n" x="20" y="24">recorded on a GitHub runner, at real speed: ./prove.sh, part 1</text>
+<rect id="p" y="369" width="940" height="3" fill="#a9b8ff"/>
+<text id="l0" x="20" y="52" class="h">$ ./prove.sh</text>
+<text id="l1" x="20" y="73" class="h">1. Two copies of one Redis, and a password for each</text>
+<text id="l2" x="20" y="94" class="h">virtax alone</text>
+<text id="l3" x="20" y="115">  Alice&#x27;s new password  <tspan class="s">330386284924faec7c3ab7c4a14a13fd88211fa47cfc4367a09273f889430f9f</tspan></text>
+<text id="l4" x="20" y="136">  Bob&#x27;s new password    <tspan class="s">330386284924faec7c3ab7c4a14a13fd88211fa47cfc4367a09273f889430f9f</tspan></text>
+<text id="l5" x="20" y="157">  Alice logs in to Bob&#x27;s Redis at 10.64.0.4 with her own password, and reads: <tspan class="s">Bob&#x27;s own data</tspan></text>
+<text id="l6" x="20" y="178" class="h">With forkaudit</text>
+<text id="l7" x="20" y="199">  Alice&#x27;s new password  <tspan class="o">01ec7af24ac23c503f13f6bef79f5da6f7825f2e4528675e2c59d0a30c67ab7c</tspan></text>
+<text id="l8" x="20" y="220">  Bob&#x27;s new password    <tspan class="o">7f93e6be0bdd4861a8490b25ea207a7b7dd7d0660141e3a82aa955c45d353cf5</tspan></text>
+<text id="l9" x="20" y="241">  Alice logs in to Bob&#x27;s Redis at 10.64.0.7 with her own password,</text>
+<text id="l10" x="20" y="262">     and reads: <tspan class="o">NOAUTH Authentication required.</tspan></text>
+<text id="l11" x="20" y="283">  the agent in Bob&#x27;s machine: {&quot;agent&quot;:&quot;1.1.0&quot;,&quot;state&quot;:&quot;protected&quot;,&quot;copy&quot;:true,&quot;found&quot;:{&quot;c-random&quot;:3,</text>
+<text id="l12" x="20" y="304">    &quot;openssl&quot;:1,&quot;redis&quot;:1},&quot;repaired&quot;:{&quot;c-random&quot;:3,&quot;openssl&quot;:1,&quot;redis&quot;:1}  ...}</text>
+<text id="l13" x="20" y="325">The same password in both copies without forkaudit, and one of its own in each with it.</text>
+</svg>

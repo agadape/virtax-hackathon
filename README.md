@@ -6,19 +6,20 @@ forkaudit is a guest service for virtax that repairs this in programs as they ar
 
 This is one Redis copied into two, one for Alice and one for Bob. Each copy then makes a password of its own with `ACL GENPASS`:
 
-```
-virtax alone
-  Alice's new password  3f9edb09abb60239804de38501bacbe6b448a1c5457a251ad8b04bc21214a4df
-  Bob's new password    3f9edb09abb60239804de38501bacbe6b448a1c5457a251ad8b04bc21214a4df
-  Alice logs in to Bob's Redis at 10.64.0.4 with her own password, and reads: Bob's own data
+![With virtax alone both copies make the same new password, and Alice reads Bob's data with hers. With forkaudit each copy makes its own, and Bob's Redis refuses Alice.](docs/redis.svg)
 
-With forkaudit
-  Alice's new password  c262e93b63b34a1a0dd53ffa4c6f6522f21f4881fb0e92dc56d9e9338668b7c5
-  Bob's new password    78bc865e3a62d25f6ef860ae87e09c0d701cd72e7ab1f3f010a1c6820f7726a2
-  Alice logs in to Bob's Redis at 10.64.0.7 with her own password, and reads: NOAUTH Authentication required.
-```
+That is part of [a run on GitHub](https://github.com/agadape/virtax-hackathon/actions/runs/52118814124), at the speed it had.
 
 This is not a bug in virtax. It tells the kernel of each copy that it was copied, and the kernel then takes fresh randomness. But many programs ask the kernel once and go on from memory of their own, and nothing tells them.
+
+## Where to look first
+
+| If you have | |
+|---|---|
+| a minute | the picture above, and [the table of 21 programs](#what-copies-of-21-programs-have-in-common) |
+| five | [how it works](#how-it-works), and [what it does not do](#what-it-does-not-do) |
+| ten, most of them waiting | [the whole proof on a runner of GitHub's](#prove-it), without a server, or with a program of your own |
+| longer | [`guard.go`](agent/guard.go), then [`generators.go`](agent/generators.go) and [`threads.go`](agent/threads.go), and [how it was tested](#how-it-was-tested) |
 
 ## Prove it
 
@@ -248,6 +249,8 @@ The real cost is in the source. virtax alone pauses it too, for a small program 
 ## What is new
 
 The problem is known. Linux reseeds itself in a copied machine, [Brooker and others](https://arxiv.org/abs/2102.12892) described in 2021 why that does not reach the programs, and there are open proposals and reports at [OpenSSL](https://github.com/openssl/openssl/pull/33286), [Node](https://github.com/nodejs/node/issues/66880) and [Bun](https://github.com/oven-sh/bun/issues/47213). Those have each program or library learn that it was copied.
+
+Two other entries of this hackathon met it as well. [Ferry](https://github.com/iftikar0016/ferry), which carries running machines elsewhere, writes that the shop in its demo, a Node program that picks its customers at random, had the same ones in two visits: all 566 orders that were compared. [vxpg](https://github.com/gifarz/vxpg), which makes branches of PostgreSQL 17, gives `random()` a new seed in each, with an extension that it loads into PostgreSQL.
 
 What I did not find anywhere is a tool that does it from outside, for programs that know nothing of it, or a list of which well-known programs are affected. This is both, together with a check that anyone can run on a program of their own.
 

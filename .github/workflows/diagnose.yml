@@ -1,0 +1,23 @@
+# How long a program stands still for a snapshot, with virtax alone and with the
+# agent, by how much memory it uses. On several runners, for their processors differ.
+name: pause
+on:
+  push: { branches: [look2] }
+permissions:
+  contents: read
+
+jobs:
+  pause:
+    strategy:
+      fail-fast: false
+      matrix: { runner: [1, 2, 3, 4], first: [virtax, agent] }
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/virtax
+      - run: |
+          . ~/virtax/env
+          ln -s ../cli/node_modules test/node_modules
+          lscpu | grep "Model name"
+          node test/pause.mjs ${{ matrix.first }}
