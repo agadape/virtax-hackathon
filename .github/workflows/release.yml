@@ -15,6 +15,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Test and build
         run: |
+          grep -qx "const version = \"${GITHUB_REF_NAME#v}\"" agent/main.go || { echo "the agent says another number of itself"; exit 1; }
           for wait in 5 15 45 0; do docker pull -q golang:1.25 && break; sleep $wait; done # its registry sometimes refuses
           docker run --rm -v "$PWD/agent:/src" -w /src -e CGO_ENABLED=0 golang:1.25 sh -c 'go vet . && go test . && go build -trimpath -ldflags=-s -buildvcs=false -o agent .'
       - name: Publish

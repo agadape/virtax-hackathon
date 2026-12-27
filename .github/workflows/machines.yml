@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        only: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["node26,!late,!stranger,!keys,!starting,!big,!debian", "node26 late,node26 stranger,node26 keys", "node26 starting,node26 debian", "node26 big", "node24,node22", "node20", "python3.15,python3.12,python3.9", "python3.14"]') }}
+        only: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["node26,!late,!stranger,!keys,!starting,!big,!debian", "node26 late,node26 stranger,node26 keys", "node26 starting,node26 debian", "node26 big", "node24,node22", "node20", "python3.15,python3.12,python3.9", "python3.14", "rust", "java"]') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -30,6 +30,10 @@ jobs:
           docker push -q localhost:5000/python-cryptography:1
           printf 'FROM python:3.14-slim\nRUN apt-get update -qq && apt-get install -yqq libgnutls30t64\n' | docker build -q -t localhost:5000/python-gnutls:1 -
           docker push -q localhost:5000/python-gnutls:1
+
+      - name: Images of a program in Rust and of one in Java
+        if: contains(matrix.only, 'rust') || contains(matrix.only, 'java')
+        run: bash test/images.sh ${{ contains(matrix.only, 'rust') && 'rust-alpine rust-debian rust-old' || 'java-8-jre java-17-jre-alpine java-25-jre-alpine' }}
 
       - name: Fork real machines
         timeout-minutes: 20

@@ -1,0 +1,21 @@
+[package]
+name = "rust-random"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[features]
+default = ["new"]
+new = ["rand09", "rand010", "chacha09", "uuid", "aws-lc-rs", "ring"]
+play = ["fastrand"]
+
+[dependencies]
+rand07 = { package = "rand", version = "0.7" }
+rand08 = { package = "rand", version = "0.8" }
+rand09 = { package = "rand", version = "0.9", features = ["small_rng"], optional = true }
+rand010 = { package = "rand", version = "0.10", optional = true }
+chacha09 = { package = "rand_chacha", version = "0.9", features = ["os_rng"], optional = true }
+uuid = { version = "1", features = ["v4", "v7"], optional = true }
+aws-lc-rs = { version = "1", optional = true }
+ring = { version = "0.17", optional = true }
+fastrand = { version = "2", optional = true }

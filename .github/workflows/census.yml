@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        images: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["postgres:18-alpine redis:8-alpine", "mysql:8.4 valkey/valkey:9-alpine", "mariadb:11 nginx:alpine", "mongo:8 haproxy:alpine", "caddy:2-alpine rabbitmq:4-alpine", "louislam/uptime-kuma:2 nodered/node-red:latest", "etherpad/etherpad:latest directus/directus:11", "grafana/grafana:latest gitea/gitea:latest", "phpmyadmin:latest quay.io/jupyter/base-notebook:latest"]') }}
+        images: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["postgres:18-alpine redis:8-alpine", "mysql:8.4 valkey/valkey:9-alpine", "mariadb:11 nginx:alpine", "mongo:8 haproxy:alpine", "caddy:2-alpine rabbitmq:4-alpine", "louislam/uptime-kuma:2 nodered/node-red:latest", "etherpad/etherpad:latest directus/directus:11", "grafana/grafana:latest gitea/gitea:latest", "phpmyadmin:latest quay.io/jupyter/base-notebook:latest", "tomcat:11-jre21-temurin tomcat:9-jre8-temurin", "surrealdb/surrealdb:latest-dev timberio/vector:latest-alpine"]') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:

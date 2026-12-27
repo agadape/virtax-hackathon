@@ -116,7 +116,7 @@ func (p *process) stands(t thread) (stack, places []uint64) {
 // that another moment is better, or sets p.making when nothing else will do. And
 // it marks the caches of Node's that a thread may be using.
 func (p *process) inUse(found []target) string {
-	if len(found)+len(p.keys)+len(p.unnamed) == 0 {
+	if len(found)+len(p.keys)+len(p.unnamed)+len(p.mixers) == 0 && p.java == nil {
 		return ""
 	}
 	threads, sure := p.threads()
@@ -139,8 +139,10 @@ func (p *process) uses(threads []thread, found []target) (use string) {
 		}
 	}
 	pages := map[span]bool{}
+	var stacks [][]uint64
 	for _, thread := range threads {
 		stack, places := p.stands(thread)
+		stacks = append(stacks, stack)
 		for _, w := range append(stack, thread.pc) {
 			name(w)
 			if made, ok := p.made.of(w); ok {
@@ -158,12 +160,16 @@ func (p *process) uses(threads []thread, found []target) (use string) {
 			p.making = "a key was being made"
 		case slices.ContainsFunc(places, p.unnamed.has):
 			use = "an OpenSSL was at work, maybe on a key,"
+		case slices.ContainsFunc(places, p.mixers.has):
+			use = "random numbers of Rust's were being made"
 		}
 		for _, t := range found {
 			switch {
 			case !thread.computing:
 			case t.code != span{} && slices.ContainsFunc(places, t.code.has):
 				use = "random bytes were being made"
+			case p.reseeds(t, stack):
+				use = "a generator of Rust's was about to take a new key"
 			case t.kind == kindV8 && p.refills(t, stack):
 				use = "Math.random was about to make its next numbers"
 			}
@@ -179,11 +185,17 @@ func (p *process) uses(threads []thread, found []target) (use string) {
 			}
 		}
 	}
+	if p.java != nil && p.moves() {
+		use = "Java was moving its objects"
+	}
 	computing := slices.ContainsFunc(threads, func(t thread) bool { return t.computing })
 	for i, t := range found {
 		// Bytes that are on their way count from the first on as soon as they are there.
 		filling := !t.ended && p.isTrue(t.filling)
 		found[i].live = named[t.context] || filling
+		if t.java.object != 0 && p.javaUses(t, threads, stacks) {
+			found[i].live, use = true, "random bytes of Java's were being made"
+		}
 		if t.kind == kindNanoid && found[i].live {
 			use = "nanoid was making ids"
 		}

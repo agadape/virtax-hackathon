@@ -70,6 +70,8 @@ func TestSoak(t *testing.T) {
 	}
 	for end := time.Now().Add(*soak); time.Now().Before(end); rounds++ {
 		start := time.Now()
+		var rust []running
+		var java []javaRing
 		g.hold(start.Add(hookBudget))
 		if g.report.State == "held" {
 			for pid := range g.busy {
@@ -103,11 +105,23 @@ func TestSoak(t *testing.T) {
 					live++
 				}
 			}
+			var missing int
+			java = javaRunning(g.byProcess())
+			if rust, missing = rustRunning(g.byProcess()); missing > 0 {
+				fmt.Printf("SOAK %d generators of Rust's were not found\n", missing)
+				lost += missing
+			}
 			g.repairHeld()
 			each(func(of place, now [2]uint64) { given[of] = now })
 		}
 		if err := thaw(); err != nil {
 			t.Fatal(err)
+		}
+		for _, r := range rust {
+			lost += r.lost()
+		}
+		for _, r := range java {
+			lost += r.lost()
 		}
 		r := g.report
 		if r.State == "refused" {

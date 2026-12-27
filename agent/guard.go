@@ -37,6 +37,7 @@ type config struct {
 
 // report is what the agent did, for the host and for people.
 type report struct {
+	Agent     string         `json:"agent"`
 	State     string         `json:"state"` // idle, held, released, protected, partial, refused, ended
 	Copy      bool           `json:"copy"`
 	Because   string         `json:"because,omitempty"` // why it was released
@@ -68,6 +69,7 @@ type guard struct {
 	since  time.Time // when it was stopped
 	held   []target
 	busy   map[int]nature // by pid, of those where a thread may be at a bad moment
+	java   bool           // there is one
 	forked bool           // this memory was copied since it was held
 
 	libraryMu sync.Mutex
@@ -76,7 +78,13 @@ type guard struct {
 
 func ms(since time.Time) float64 { return float64(time.Since(since).Microseconds()) / 1000 }
 
-func (g *guard) now() report { g.mu.Lock(); defer g.mu.Unlock(); return g.report }
+func (g *guard) now() report {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	r := g.report
+	r.Agent = version
+	return r
+}
 
 func (g *guard) configure(raw []byte) {
 	g.mu.Lock()
@@ -166,7 +174,7 @@ func (g *guard) byProcess() map[int][]target {
 // let it go on when it came at a bad moment, and another would do.
 func (g *guard) look(deadline time.Time) (wait time.Duration) {
 	g.report = report{State: "held", Found: map[string]int{}}
-	g.held, g.busy = nil, map[int]nature{}
+	g.held, g.busy, g.java = nil, map[int]nature{}, false
 	mark, err := lastKernelMessage()
 	if err != nil {
 		g.refuse("the kernel log cannot be read: %v", err)
@@ -191,7 +199,9 @@ func (g *guard) look(deadline time.Time) (wait time.Duration) {
 			continue
 		}
 		knows, sure := g.judge(p)
+		g.java = g.java || p.java != nil
 		targets, read, err := p.scan()
+		p.javaSeeds(targets)
 		for _, k := range p.keeps {
 			if t, sure := p.kept(k); t != nil {
 				targets = append(targets, *t)
@@ -207,7 +217,7 @@ func (g *guard) look(deadline time.Time) (wait time.Duration) {
 			}
 		}
 		use := p.inUse(targets)
-		if len(targets)+len(p.keys)+len(p.unnamed) > 0 {
+		if len(targets)+len(p.keys)+len(p.unnamed)+len(p.mixers) > 0 || p.java != nil {
 			g.busy[pid] = p.nature
 		}
 		if use == "" && p.chacha {
@@ -306,6 +316,7 @@ func (g *guard) afterFork() {
 		return
 	}
 	g.repairHeld()
+	g.outlastJava()
 	if g.report.State == "refused" {
 		return
 	}
@@ -316,6 +327,20 @@ func (g *guard) afterFork() {
 	g.report.State = "protected"
 	if len(g.report.Warnings) > 0 { // what is known was repaired, and there is more
 		g.report.State = "partial"
+	}
+}
+
+// javaKeeps is for how long Java's SecureRandom gives out bytes that it has ready,
+// by the clock that tells the time. Then it takes new ones from the kernel.
+const javaKeeps = 100
+
+// outlastJava waits until all that Java has ready is too old for it.
+func (g *guard) outlastJava() {
+	for start := time.Now(); g.java && time.Now().UnixMilli() < g.report.HeldAt+javaKeeps; time.Sleep(time.Millisecond) {
+		if time.Since(start) > time.Second {
+			g.refuse("the clock is behind that of the machine this was copied from, and until it is not Java's SecureRandom may give out what that one does")
+			return
+		}
 	}
 }
 
@@ -330,6 +355,7 @@ func (g *guard) repairHeld() {
 			g.refuse("process %d cannot be written: %v", pid, err)
 			continue
 		}
+		p.nature = g.busy[pid]
 		for _, t := range targets {
 			if g.keeps(t.kind) {
 				kept = append(kept, t)

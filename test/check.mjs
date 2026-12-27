@@ -6,6 +6,9 @@ import { table } from "../cli/table.js";
 
 const node = { copied: ["crypto.randomBytes", "crypto.randomUUID", "crypto.randomInt", "crypto.getRandomValues", "EC private key", "Math.random"] };
 const python = { copied: ["ssl.RAND_bytes", "random.random", "random.Random()"], own: ["secrets.token_hex", "uuid.uuid4"] };
+const rust = { ask: "cat /tmp/values", copied: ["rand 0.7", "rand 0.8", "StdRng 0.7", "StdRng 0.8", "first of StdRng 0.7", "first of StdRng 0.8"], state: "protected" };
+const newer = { copied: [...rust.copied, "rand 0.9", "rand 0.10", "StdRng 0.9", "StdRng 0.10", "first of StdRng 0.9", "first of StdRng 0.10", "ChaCha20Rng", "ChaCha8Rng"], own: ["uuid v4", "uuid v7", "aws-lc-rs", "ring"] };
+const forPlay = ["Math.random", "new Random()", "ThreadLocalRandom"];
 const cases = [
   ...["node:20-alpine", "node:22-alpine", "node:24-alpine", "node:26-alpine", "node:26-slim"].map((image) => ({ image, ...node, state: "protected" })),
   ...["python:3.12-slim", "python:3.14-alpine"].map((image) => ({ image, ...python, state: "protected" })),
@@ -17,6 +20,12 @@ const cases = [
     { image: `${process.env.IP}:5000/random-${on}:1`, ask: "cat /tmp/values", copied: ["after random", "after rand", "after lrand48"], state: "protected" },
     { image: `${process.env.IP}:5000/random-${on}:1`, ask: "cat /tmp/values", command: "exec twister", copied: ["after twister"], state: "partial", left: ["after twister"] },
   ]),
+  ...["alpine", "debian"].flatMap((on) => [
+    { image: `${process.env.IP}:5000/rust-${on}:1`, ...rust, ...newer },
+    { image: `${process.env.IP}:5000/rust-${on}:1`, ...rust, ...newer, command: "exec rust-play", copied: [...newer.copied, "fastrand", "SmallRng"], state: "partial", left: ["fastrand", "SmallRng"] },
+  ]),
+  { image: `${process.env.IP}:5000/rust-old:1`, ...rust },
+  ...["8-jre", "11-jre", "17-jre-alpine", "21-jre", "25-jre-alpine"].map((java) => ({ image: `${process.env.IP}:5000/java-${java}:1`, ask: "cat /tmp/values", copied: ["SHA1PRNG", "first of SHA1PRNG", ...(java === "8-jre" ? [] : ["DRBG"]), ...forPlay], own: ["SecureRandom", "UUID.randomUUID", "EC private key"], state: "partial", left: forPlay })),
 ];
 
 const cli = fileURLToPath(new URL("../cli/forkaudit.js", import.meta.url));

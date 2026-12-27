@@ -50,7 +50,10 @@ type keeping struct {
 // and how much further than there the file wants it to be.
 type part struct{ from, size, more uint64 }
 
-// exported finds in a file the functions of these names that others may call,
+// tables are variables that tell a debugger where Java has everything.
+var tables = []string{"gHotSpotVMStructs", "gHotSpotVMTypes"}
+
+// exported finds in a file the functions of these names that others may call, tables,
 // where its variables are and which of them begin as 0, all as the file counts
 // addresses, and where its code is, of which there may be several parts. And it
 // answers whether the file needs no other.
@@ -77,7 +80,7 @@ func exported(whole []byte, names ...string) (functions map[string]span, variabl
 	for _, s := range symbols {
 		if slices.Contains(names, s.Name) && slices.ContainsFunc(code, func(c part) bool {
 			return span{c.from, c.from + c.size}.has(s.Value - c.more)
-		}) {
+		}) || slices.Contains(tables, s.Name) {
 			functions[s.Name] = span{s.Value, s.Value + s.Size}
 		}
 	}
@@ -232,7 +235,9 @@ func makesSQLite(w []uint64) bool {
 }
 
 // chacha is ChaCha20's block for this input.
-func chacha(in []uint64) []uint64 {
+func chacha(in []uint64) []uint64 { return chachaOf(in, 20) }
+
+func chachaOf(in []uint64, rounds int) []uint64 {
 	var x [16]uint32
 	for i := range x {
 		x[i] = uint32(in[i/2] >> (i % 2 * 32))
@@ -248,7 +253,7 @@ func chacha(in []uint64) []uint64 {
 		x[c] += x[d]
 		x[b] = bits.RotateLeft32(x[b]^x[c], 7)
 	}
-	for range 10 {
+	for range rounds / 2 {
 		for i := range 4 {
 			quarter(i, 4+i, 8+i, 12+i)
 		}
