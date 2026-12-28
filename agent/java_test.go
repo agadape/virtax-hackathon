@@ -83,7 +83,7 @@ func TestSHA1PRNG(t *testing.T) {
 			continue
 		}
 		one := found[0]
-		if one.live = p.javaUses(one, []thread{{sp: 4096}, {sp: javaStack}}, [][]uint64{{javaHeap + 1024}, c.stack}); one.live != c.inUse {
+		if one.live = p.javaUses(one, []thread{{sp: 4096}, {sp: javaTop + 4096}, {sp: javaStack}}, [][]uint64{{javaHeap + 1024}, nil, c.stack}); one.live != c.inUse {
 			t.Errorf("%s: in use is %v", c.what, one.live)
 		}
 		if err := p.repair(one); err != nil {

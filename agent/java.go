@@ -446,12 +446,16 @@ func (p *process) javaUses(t target, threads []thread, stacks [][]uint64) bool {
 	case mark&3 == 2:
 		return !p.java.monitor || p.word(mark&^3+p.java.at["ObjectMonitor::_owner"]) != 0
 	case mark&3 == 0: // up to Java 22 that is where on the thread's stack the word is meanwhile
+		ended := false
 		for _, one := range threads {
-			if in, ok := p.writable.of(one.sp); ok && in.has(mark) {
-				return mark >= one.sp && p.word(mark)&7 == 1
+			if in, ok := p.writable.of(one.sp); ok && in.has(mark) { // the next thread's stack may lie in it too
+				if mark >= one.sp {
+					return p.word(mark)&7 == 1
+				}
+				ended = true
 			}
 		}
-		return true
+		return !ended
 	case mark&7 == 5 && p.java.biased:
 		last := mark &^ 1023
 		top, n := p.word(last+p.java.at["JavaThread::_stack_base"]), p.java.objects.number(t.java.object)
