@@ -46,26 +46,28 @@ If you have a cluster with forkaudit in it already, set `VIRTAX_API` and `VIRTAX
 
 `forkaudit check` starts a machine, copies it three times, starts another afresh, and asks each of them for new values. A value is copied when it was made after the snapshot and still came out in more than one machine. These are the images as they are published, some with a small configuration (all of it is in [popular.js](cli/popular.js)), in [this run](https://github.com/agadape/virtax-hackathon/actions/runs/52082253698):
 
-| Program | What was asked for | virtax alone | with forkaudit |
-|---|---|---|---|
-| Redis 8 | password from `ACL GENPASS` | **copied** | its own |
-| Valkey 9 | password from `ACL GENPASS` | **copied** | its own |
-| Directus 11 | refresh token of a login | **copied** | its own |
-| Etherpad | author token, socket.io session | **copied** | its own |
-| Uptime Kuma 2 | socket.io session | **copied** | its own |
-| Node-RED | flow id | **copied** | its own |
-| PostgreSQL 18 | `gen_random_uuid()`, `gen_random_bytes()`, `random()` on a connection open since before | **copied** | its own |
-| MySQL 8.4 | `RANDOM_BYTES()`, `RAND()` | **copied** | its own |
-| MariaDB 11 | `RANDOM_BYTES()` | **copied** | its own |
-| Tomcat 9 and 11 | session id | **copied** | its own |
-| SurrealDB | `rand::string()`, `rand()` | **copied** | its own |
-| Vector | `random_bytes()`, `uuid_v4()` | **copied** | its own |
-| nginx | `$request_id` | **copied** | its own |
-| RabbitMQ 4 | `crypto:strong_rand_bytes` through `rabbitmqctl eval` | **copied** | its own |
-| MongoDB 8 | session id | **copied** | does not run |
-| Caddy, HAProxy, Gitea, Grafana, phpMyAdmin, Jupyter | request id, session or kernel id | its own | its own |
+| Program | What was asked for | virtax alone | with forkaudit | The agent's report |
+|---|---|---|---|---|
+| Redis 8 | password from `ACL GENPASS` | **copied** | its own | `protected` |
+| Valkey 9 | password from `ACL GENPASS` | **copied** | its own | `protected` |
+| Directus 11 | refresh token of a login | **copied** | its own | `partial`: does not know libvips |
+| Etherpad | author token, socket.io session | **copied** | its own | `partial`: does not know esbuild |
+| Uptime Kuma 2 | socket.io session | **copied** | its own | `protected` |
+| Node-RED | flow id | **copied** | its own | `protected` |
+| PostgreSQL 18 | `gen_random_uuid()`, `gen_random_bytes()`, `random()` on a connection open since before | **copied** | its own | `protected` |
+| MySQL 8.4 | `RANDOM_BYTES()`, `RAND()` | **copied** | its own | `protected` |
+| MariaDB 11 | `RANDOM_BYTES()` | **copied** | its own | `protected` |
+| Tomcat 9 and 11 | session id | **copied** | its own | `partial`: Java's `Random`, `Math.random()` and `ThreadLocalRandom` are not repaired |
+| SurrealDB | `rand::string()`, `rand()` | **copied** | its own | `partial`: Rust's `fastrand` and `SmallRng` are not repaired |
+| Vector | `random_bytes()`, `uuid_v4()` | **copied** | its own | `partial`: Rust's `fastrand` and `SmallRng` are not repaired |
+| nginx | `$request_id` | **copied** | its own | `protected` |
+| RabbitMQ 4 | `crypto:strong_rand_bytes` through `rabbitmqctl eval` | **copied** | its own | `partial`: Erlang's `rand` is not repaired |
+| MongoDB 8 | session id | **copied** | does not run | `refused`: does not know MongoDB's `SecureRandom` |
+| Caddy, HAProxy, Gitea, Grafana, phpMyAdmin, Jupyter | request id, session or kernel id | its own | its own | `partial`: Go's `math/rand` (Caddy, Gitea, Grafana) and PHP's `mt_rand` (phpMyAdmin) are not repaired; does not know HAProxy's own code, nor some libraries in Gitea, phpMyAdmin and Jupyter |
 
-Not all of these are secrets. nginx's request id and the results of `RAND()` and `random()` were never meant to be. A new connection to PostgreSQL is a new process that starts afresh, so only open ones are affected. And the last six are fine only in the value that was asked for: forkaudit still warns of other generators in them.
+Not all of these are secrets. nginx's request id and the results of `RAND()` and `random()` were never meant to be. A new connection to PostgreSQL is a new process that starts afresh, so only open ones are affected.
+
+**"Its own" is said only of the value that was asked for.** 8 of the 21 programs are `protected`: all that the agent found in them was repaired. 12 are `partial`: they run, but something else in them takes randomness, and copies may still have that in common. The agent names it, and with `strict` such a copy does not run. MongoDB is `refused`. [More on the three states](#when-it-does-not-know).
 
 Languages and libraries, in [this run](https://github.com/agadape/virtax-hackathon/actions/runs/52082248001):
 
@@ -231,7 +233,7 @@ In the 41 of those cases that have the agent:
 | in a copy, to wait for the kernel | 2 ms | 14 ms |
 | in a copy, to repair | 25 ms | 379 ms |
 
-After that the agent only looks once a second which files the application has loaded. Directus answered a login in 677 ms with the agent and in 672 ms without (medians of 1,916 logins after a snapshot, on [eight runners](https://github.com/agadape/virtax-hackathon/actions/runs/51604073937)). The first logins in the source after a snapshot took 715 ms and 669 ms.
+After that the agent only looks once a second which files the application has loaded. Directus answered a login in 677 ms with the agent and in 672 ms without (medians of 1,916 logins after a snapshot, on [eight runners](https://github.com/agadape/virtax-hackathon/actions/runs/51604073937), on 24 December, with the agent as it was just before 1.0.0). The first logins in the source after a snapshot took 715 ms and 669 ms.
 
 The real cost is in the source: a program stands still while its machine is captured. virtax alone does that too, the longer the more memory is in use. The agent adds the time to look through the memory, and a tenth of a second or so. This is what a Node program saw of it itself, in the median of [eight runners](https://github.com/agadape/virtax-hackathon/actions/runs/52120988986), whose processors differ (shortest and longest in brackets):
 

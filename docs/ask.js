@@ -128,6 +128,11 @@ function fit() {
 let shown = 0, alike = 0, run = null;
 const now = () => { const p = data.programs[chosen("program")], way = chosen("way"); return { p, way, r: p[way] }; };
 const word = (id, text) => { const e = $(id).querySelector("p"); e.textContent = text; e.classList.remove("off"); };
+// what the agent itself reported of these copies: also what it did not repair
+function report() {
+  const { state, warnings = [] } = now().r.agent ?? {}, left = warnings.map((w) => w.replace(/^.*?\): (the agent)?/, (_, agent) => agent ? "it" : "")).join(". ");
+  $("agent").textContent = state ? `The agent's report: ${state}. ${left ? left[0].toUpperCase() + left.slice(1) : "All that it found was repaired"}.` : "No agent in the machine.";
+}
 function settle() { // what the wind has not done yet is done at once
   if (!run) return;
   const { a, b, same, p, night, cold } = run; word("alice", a); word("bob", b); run = null;
@@ -159,7 +164,7 @@ function step(ms) {
   sand.draw(ms / 1000);
 }
 $("next").addEventListener("click", ask);
-document.addEventListener("change", () => { settle(); shown = alike = 0; ask(); });
-addEventListener("resize", fit); fit(); document.fonts?.ready.then(fit); ask();
+document.addEventListener("change", () => { settle(); shown = alike = 0; report(); ask(); });
+addEventListener("resize", fit); report(); fit(); document.fonts?.ready.then(fit); ask();
 if (still) { const once = () => sand?.draw(8); once(); addEventListener("resize", once); document.addEventListener("click", () => setTimeout(once)); document.addEventListener("change", () => setTimeout(once)); } else requestAnimationFrame(frame);
 window.ground = { step, get sand() { return sand; } };

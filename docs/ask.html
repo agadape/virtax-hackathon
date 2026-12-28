@@ -21,8 +21,9 @@ label{cursor:pointer;position:relative}label span{display:grid;place-content:cen
 input:checked+span{background:#f6e9d3;color:#24130a}label:hover input:not(:checked)+span{background:#4a2613}
 button{font:inherit;font-size:29px;min-height:54px;min-width:190px;padding:0 30px;border:0;cursor:pointer;color:#24130a;background:#ffb45c}button:hover{background:#ffc985}
 input:focus-visible+span,:focus-visible{outline:3px solid #fff;outline-offset:3px}
-small{font:14px/1.4 "Segoe UI",system-ui,sans-serif;text-shadow:0 1px 2px #1a0f08,0 1px 8px #1a0f08}
-@media(max-width:560px){.one p{font-size:11px;line-height:1.35}label span{padding:0 13px}}
+small{font:14px/1.4 "Segoe UI",system-ui,sans-serif;background:#1a0f08b8;padding:5px 12px}
+#agent{display:block;min-height:1.4em}
+@media(max-width:560px){#agent{min-height:2.8em}small{padding:5px 8px;font-size:13px}.one p{font-size:11px;line-height:1.35}label span{padding:0 13px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style></head><body>
 <main><canvas id="c" aria-hidden="true"></canvas>
@@ -32,7 +33,7 @@ small{font:14px/1.4 "Segoe UI",system-ui,sans-serif;text-shadow:0 1px 2px #1a0f0
 <div class="foot"><div class="set"><fieldset id="ways"><legend>In the machine</legend><label><input type="radio" name="way" value="alone" checked><span>virtax alone</span></label><label><input type="radio" name="way" value="guarded"><span>with forkaudit</span></label></fieldset>
 <fieldset id="programs"><legend>Program</legend></fieldset>
 <button id="next" type="button">Ask both</button></div>
-<small><span id="count"></span>Answers of real copies, <a id="run" target="_blank" rel="noopener" href="https://github.com/agadape/virtax-hackathon/actions">from this run</a>. <a href="values.json">All of them</a></small>
+<small><span id="agent"></span><span id="count"></span>Answers of real copies, <a id="run" target="_blank" rel="noopener" href="https://github.com/agadape/virtax-hackathon/actions">from this run</a>. <a href="values.json">All of them</a></small>
 </div></main>
-<script type="module" src="ask.js?v=1"></script>
+<script type="module" src="ask.js?v=2"></script>
 </body></html>
