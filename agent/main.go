@@ -17,7 +17,7 @@ import (
 )
 
 // version is the number of the image that this is published as.
-const version = "1.1.0"
+const version = "1.1.1"
 
 // firstString is the first length-delimited field of a protobuf message:
 // ConfigureRequest.config, the only thing the agent reads from virtax's messages.
