@@ -90,7 +90,7 @@ func TestUses(t *testing.T) {
 			{kind: kindInt, context: module, ended: c.ended, filling: 4<<20 - 8}, {kind: kindV8, left: native + 799},
 			{kind: kindUUID, context: module, ended: c.ended}, {kind: kindOpenSSL, code: span{random, random + page}},
 		}
-		use := p.uses([]thread{{sp, c.pc, !c.sleeps}}, found) + p.making
+		use := p.uses([]thread{{sp: sp, pc: c.pc, computing: !c.sleeps}}, found) + p.making
 		if found[0].live != c.live || found[2].live != (c.live && !c.filling) || (use != "") != c.use {
 			t.Errorf("%s: %v %v %q", c.name, found[0].live, found[2].live, use)
 		}
