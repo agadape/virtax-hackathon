@@ -413,10 +413,28 @@ func (p *process) repairJava(t target, write func(uint64, []byte) error) error {
 	return write(j.object+p.java.fields["state"], make([]byte, 4))
 }
 
+// javaHolds adds what the threads that compute have in their registers to what is on
+// their stacks. Where a lock keeps its last owner that is needed: what Java made of
+// a generator's code may have the generator nowhere else.
+func (p *process) javaHolds(threads []thread, stacks [][]uint64, found []target) (sure bool) {
+	if p.java == nil || !p.java.biased || !slices.ContainsFunc(found, func(t target) bool { return t.java.object != 0 }) {
+		return true
+	}
+	asked := false
+	sure = true
+	for i, one := range threads {
+		if one.running {
+			has, err := registers(one.id)
+			stacks[i], sure, asked = append(stacks[i], has...), sure && err == nil, true
+		}
+	}
+	return sure && (!asked || settled())
+}
+
 // javaUses is whether a thread is in one of Java's generators: they lock themselves
 // meanwhile. What the lock's word means differs with how Java locks. It may be left
 // from before in what Java moved away from, and an older Java leaves a lock to the
-// last thread that had it. So the stack of the thread has to agree.
+// last thread that had it. So what the thread has in hand has to agree.
 func (p *process) javaUses(t target, threads []thread, stacks [][]uint64) bool {
 	b, err := p.read(t.java.object, 12)
 	if err != nil || !bytes.Equal(b[8:], t.old[:4]) { // it was let go on, and something else is here by now

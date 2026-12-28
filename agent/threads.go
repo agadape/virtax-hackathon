@@ -19,6 +19,8 @@ import (
 type thread struct {
 	sp, pc    uint64
 	computing bool // in no system call, or in one that is over at once
+	running   bool // in none
+	id        int
 }
 
 var (
@@ -53,7 +55,8 @@ func (p *process) threads() (all []thread, sure bool) {
 		}
 		sp, _ := strconv.ParseUint(f[len(f)-2], 0, 64)
 		pc, _ := strconv.ParseUint(f[len(f)-1], 0, 64)
-		all = append(all, thread{sp, pc, f[0] == "-1" || slices.Contains(brief, f[0])})
+		id, _ := strconv.Atoi(filepath.Base(filepath.Dir(file)))
+		all = append(all, thread{sp, pc, f[0] == "-1" || slices.Contains(brief, f[0]), f[0] == "-1", id})
 	}
 	return
 }
@@ -187,6 +190,9 @@ func (p *process) uses(threads []thread, found []target) (use string) {
 	}
 	if p.java != nil && p.moves() {
 		use = "Java was moving its objects"
+	}
+	if !p.javaHolds(threads, stacks, found) {
+		use = "a thread did not say what it had in hand"
 	}
 	computing := slices.ContainsFunc(threads, func(t thread) bool { return t.computing })
 	for i, t := range found {
