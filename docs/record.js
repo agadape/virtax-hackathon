@@ -1,4 +1,4 @@
-// Records what the page beside this shows: a machine of each program is copied into
+// Records what ask.html shows: a machine of each program is copied into
 // two, and each copy is asked for values, with virtax alone and with forkaudit.
 // usage: node docs/record.js >docs/values.json   on a cluster with the agent, with
 //        cli/node_modules as docs/node_modules

@@ -8,7 +8,7 @@ This is one Redis copied into two, one for Alice and one for Bob. Each copy then
 
 ![With virtax alone both copies make the same new password, and Alice reads Bob's data with hers. With forkaudit each copy makes its own, and Bob's Redis refuses Alice.](docs/redis.svg)
 
-That is part of [a run on GitHub](https://github.com/agadape/virtax-hackathon/actions/runs/52118814124), at the speed it had. [Ask two copies yourself](https://agadape.github.io/virtax-hackathon/), of Redis, Directus or Tomcat: the page has the answers that real ones gave.
+That is part of [a run on GitHub](https://github.com/agadape/virtax-hackathon/actions/runs/52118814124), at the speed it had. [Ask two copies yourself](https://agadape.github.io/virtax-hackathon/ask.html), of Redis, Directus or Tomcat: the page has the answers that real ones gave.
 
 This is not a bug in virtax. It tells the kernel of each copy that it was copied, and the kernel then takes fresh randomness. But many programs ask the kernel once and go on from memory of their own, and nothing tells them.
 
@@ -16,7 +16,7 @@ This is not a bug in virtax. It tells the kernel of each copy that it was copied
 
 | If you have | |
 |---|---|
-| a minute | the picture above, [the page where you ask two copies](https://agadape.github.io/virtax-hackathon/), and [the table of 21 programs](#what-copies-of-21-programs-have-in-common) |
+| a minute | the picture above, [the page where you ask two copies](https://agadape.github.io/virtax-hackathon/ask.html), and [the table of 21 programs](#what-copies-of-21-programs-have-in-common) |
 | five | [how it works](#how-it-works), and [what it does not do](#what-it-does-not-do) |
 | ten, most of them waiting | [the whole proof on a runner of GitHub's](#prove-it), without a server, or with a program of your own |
 | longer | [`guard.go`](agent/guard.go), then [`generators.go`](agent/generators.go) and [`threads.go`](agent/threads.go), and [how it was tested](#how-it-was-tested) |
@@ -272,7 +272,7 @@ On the way I found a bug in virtax, that two disks made at the same time can lea
 - `agent/`: the guest service. `guard.go` has the hooks and the states, `comeback.go` what virtax tells and what outlives the agent, `generators.go`, `v8.go`, `pools.go`, `programs.go`, `clib.go`, `rust.go` and `java.go` what it finds, `threads.go` where threads stand, `system.go` what it knows of files.
 - `cli/`: the host tool. `check.js` is the comparison, `popular.js` how to ask each of the 21 programs.
 - `test/` and `.github/workflows/`: the tests above, and `pause`, which measures how long the source stands still.
-- `docs/`: [that page](https://agadape.github.io/virtax-hackathon/), and `record.js`, which recorded them.
+- `docs/`: [the site](https://agadape.github.io/virtax-hackathon/), [the page where you ask two copies](https://agadape.github.io/virtax-hackathon/ask.html), and `record.js`, which recorded their answers.
 - `setup.sh`, `prove.sh`: a cluster from nothing, and the proof.
 
 The license is [MIT](LICENSE).
