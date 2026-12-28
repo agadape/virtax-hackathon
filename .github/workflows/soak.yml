@@ -7,7 +7,7 @@ on:
       long: { description: "How long for each program", default: "2m" }
   push:
     branches: [main]
-    paths: ["agent/**", "cli/**", "test/app.js", "test/plain.js", "test/hot.js", "test/keys.*", "test/pools.js", "test/libraries.Dockerfile", "test/random.*", "test/rust*", "test/rust/**", "test/Random.java", "test/java.Dockerfile", "test/images.sh", "test/start.js", "test/app.py", "test/programs.sh", "test/soak.sh", ".github/workflows/soak.yml"]
+    paths: ["agent/**", "cli/**", "test/app.js", "test/plain.js", "test/hot.js", "test/keys.*", "test/pools.js", "test/libraries.Dockerfile", "test/random.*", "test/rust*", "test/rust/**", "test/Random.java", "test/java.Dockerfile", "test/images.sh", "test/start.js", "test/app.py", "test/disk.sh", "test/programs.sh", "test/soak.sh", ".github/workflows/soak.yml"]
 permissions:
   contents: read
 concurrency:
@@ -92,6 +92,8 @@ jobs:
           - { image: "postgres:16", program: programs.sh, how: FINDS=postgres-random, wait: 20 }
           - { image: "mysql:8.4", program: programs.sh, how: FINDS=mysql-rand, wait: 45 }
           - { image: "mariadb:11", program: programs.sh, how: FINDS=mysql-rand, wait: 30 }
+          - { image: "postgres:18-alpine", program: disk.sh, how: FINDS=postgres-random, wait: 30 }
+          - { image: "mysql:8.4", program: disk.sh, how: FINDS=mysql-rand, wait: 45 }
           - { image: "python:3.14-alpine", program: programs.sh, how: FINDS=sqlite }
           - { image: "python:3.14-slim-bookworm", program: programs.sh, how: FINDS=sqlite }
           - { image: "debian:trixie-slim", program: programs.sh, how: FINDS=c-random }

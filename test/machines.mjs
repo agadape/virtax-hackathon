@@ -7,7 +7,7 @@ import { fork, report, start } from "../cli/guard.js";
 
 const client = await connect();
 const network = await client.network.get(process.env.NET);
-const [nodeApp, keysApp, startApp, pyApp, pyKeys] = ["app.js", "keys.js", "start.js", "app.py", "keys.py"].map((name) => readFileSync(new URL(name, import.meta.url), "utf8"));
+const [nodeApp, keysApp, startApp, bytesApp, pyApp, pyKeys, disk] = ["app.js", "keys.js", "start.js", "bytes.js", "app.py", "keys.py", "disk.sh"].map((name) => readFileSync(new URL(name, import.meta.url), "utf8"));
 // The machine outlives the program, so that a program that died can be asked why.
 const keep = (run) => ["sh", "-c", `${run} 2>/tmp/errors; echo "ended with $?" >>/tmp/errors; sleep 9999`];
 const from = (image) => (image.includes("/") ? image : `docker.io/library/${image}`);
@@ -16,6 +16,9 @@ const python = (image, env = {}) => ({ image: from(image), command: keep('python
 const LATE = { LATE: "1" }; // the program makes its first random value after the snapshot
 const STRANGER = "cp /bin/busybox /tmp/busybox-stranger; /tmp/busybox-stranger sleep 9999 & "; // a program the agent does not know
 const cases = [
+  { name: "bytes26 without agent", ...node("node:26-alpine", { SRC: bytesApp }), agent: false, states: ["copied"] },
+  ...[20, 22, 24, 26].map((v) => ({ name: `bytes${v}`, ...node(`node:${v}-alpine`, { SRC: bytesApp }), states: ["protected", "partial"] })),
+  ...[["postgres", "postgres:18-alpine"], ["mysql", "mysql:8.4"]].map(([name, image]) => ({ name: `disk ${name}`, image: from(image), command: keep('sh -c "$SRC"'), env: { SRC: disk }, first: "main.", states: ["protected", "partial"] })),
   { name: "node26 without agent", ...node("node:26-alpine"), agent: false, states: ["copied"] },
   { name: "node26 late without agent", ...node("node:26-alpine", LATE), agent: false, states: ["copied"] },
   { name: "node26", ...node("node:26-alpine") },
@@ -71,7 +74,7 @@ async function test(t, say, made) {
   made.push(source);
   await sleep(8000);
   // With much memory it takes a while to fill it, and only then the main thread begins.
-  for (let i = 0; t.memory && i < 60 && !(await lines(source)).some((l) => l.startsWith("main.")); i++) await sleep(1000);
+  for (let i = 0; (t.memory || t.first) && i < 90 && !(await lines(source)).some((l) => l.startsWith("main.")); i++) await sleep(1000);
 
   const point = await client.machine.capture(source, {}, { wait: true });
   let heldAt = 0;
@@ -112,7 +115,8 @@ async function test(t, say, made) {
 
   // What was begun before the snapshot may have been made before it too.
   const tickOf = (label, tick) => `${label.split(".")[0]} ${tick}`;
-  const begun = new Set(t.agent === false ? [] : runs[0].slice(0, news[0]).map((l) => l.split(" ")).filter(([l]) => l.endsWith(".begins")).map(([l, , tick]) => tickOf(l, tick)));
+  // Threads write in no order, so what another wrote first does not count, but the time does.
+  const begun = new Set(t.agent === false ? [] : runs[0].map((l) => l.split(" ")).filter(([l, at], n) => l.endsWith(".begins") && (n < news[0] || Number(at) <= heldAt)).map(([l, , tick]) => tickOf(l, tick)));
   const kinds = {}, owners = new Map();
   let caught = 0;
   runs.forEach((r, i) => r.slice(news[i]).forEach((l) => {

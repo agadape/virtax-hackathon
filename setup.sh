@@ -5,7 +5,7 @@
 # What a program needs to reach the cluster is then in ~/virtax/env.
 set -euo pipefail
 cd "$(dirname "$0")"
-: "${VIRTAX_VERSION:=0.1.23}" # the release that all was tried on
+: "${VIRTAX_VERSION:=0.1.25}" # the release that all was tried on
 export VIRTAX_VERSION
 releases=https://storage.googleapis.com/virtax-releases
 say() { printf '\n== %s\n' "$*"; }
@@ -103,6 +103,12 @@ mkdir -p ~/virtax
   install -m 755 $file virtax-install
   [ -f cluster.toml ] || ./virtax-install init --example single-node
   sed -i "s/ubuntu@192\.0\.2\.10/$me@$ip/; s/192\.0\.2\.10/$ip/g; s/^outside = .*/outside = \"$card\"/; s|^# addresses = \"10\.64\.0\.0/10\"|addresses = \"$block\"|" cluster.toml
+  # The installer takes the newest release unless it is told which. And without put_away
+  # virtax promises only the memory there is, but copies share most of theirs.
+  sed -i "s/^version = .*/version = \"$VIRTAX_VERSION\"/; s/^# overcommit = .*/overcommit = 2.0/" cluster.toml
+  for line in "version = \"$VIRTAX_VERSION\"" "overcommit = 2.0"; do
+    grep -qxF "$line" cluster.toml || { echo "virtax $VIRTAX_VERSION has another cluster.toml than this script knows: it lacks $line" >&2; exit 1; }
+  done
   grep -q '^name = "forkaudit"' cluster.toml || cat >>cluster.toml <<'TOML'
 
 [[cluster.guest_services]]

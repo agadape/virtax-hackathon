@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        only: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["node26,!late,!stranger,!keys,!starting,!big,!debian", "node26 late,node26 stranger,node26 keys", "node26 starting,node26 debian", "node26 big", "node24,node22", "node20", "python3.15,python3.12,python3.9", "python3.14", "rust", "java"]') }}
+        only: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["node26,!late,!stranger,!keys,!starting,!big,!debian", "node26 late,node26 stranger,node26 keys", "node26 starting,node26 debian", "node26 big", "node24,node22", "node20", "python3.15,python3.12,python3.9", "python3.14", "rust", "java", "bytes20,bytes22", "bytes24,bytes26", "disk"]') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
