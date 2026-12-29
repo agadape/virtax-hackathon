@@ -295,9 +295,6 @@ func makersIn(whole []byte) (found []maker) {
 		}
 		b = b[i+8:]
 	}
-	if bytes.Contains(whole, goText) { // its crypto/rand asks the kernel each time
-		found = append(found, maker{"Go's math/rand", playful})
-	}
 	return
 }
 
@@ -364,6 +361,7 @@ type library struct {
 	unnamed   bool            // it has an OpenSSL in it, and does not name what makes keys
 	static    bool            // it brings all its code
 	rust      bool
+	golang    span   // in Go's: the function that makes the next numbers of its generators
 	mixers    []span // in Rust's: the functions that are ChaCha, or like it
 }
 
@@ -443,6 +441,9 @@ func (g *guard) makers(p *process) (all []maker) {
 		for _, s := range found.mixers {
 			p.mixers = append(p.mixers, in(s))
 		}
+		if s := in(found.golang); found.golang.to > 0 && p.code[i].has(s.from) {
+			p.golang = append(p.golang, s)
+		}
 		clear := understood.MatchString(file) || quiet.MatchString(file) || inJava && libapr.MatchString(file) ||
 			!found.rust && slices.ContainsFunc(all[from:], func(m maker) bool { return !isOpenSSL(m) })
 		for _, k := range keepers {
@@ -458,7 +459,7 @@ func (g *guard) makers(p *process) (all []maker) {
 		}
 		p.static = p.static || found.static && file == p.exe
 	}
-	for _, s := range []spans{p.keys, p.mixers} {
+	for _, s := range []spans{p.keys, p.mixers, p.golang} {
 		slices.SortFunc(s, func(a, b span) int { return cmp.Compare(a.from, b.from) })
 	}
 	return
@@ -488,6 +489,13 @@ func readLibrary(path string, size int64) (l library, err error) {
 		names = append(names, k.named)
 	}
 	l.functions, l.variables, l.zeros, l.code, l.static = exported(whole, names...)
+	golang, makes := golangIn(whole)
+	l.makers = append(l.makers, golang...)
+	for _, c := range l.code {
+		if makes.to > 0 && (span{c.from, c.from + c.size}).has(makes.from) {
+			l.golang = span{makes.from + c.more, makes.to + c.more}
+		}
+	}
 	isNode := slices.ContainsFunc(l.makers, func(m maker) bool { return strings.HasPrefix(m.name, "Node ") })
 	if l.rust = !isNode && isRust(whole); l.rust { // Node has some of Rust for its dates, and nothing random in that
 		l.mixers = mixers(whole)

@@ -29,7 +29,7 @@ type target struct {
 	form    form     // v8-math: how a number is made of the state
 	left    uint64   // v8-math: the variable that says how many numbers are left
 	was     []uint64 // v8-seed, programs: its numbers, which proved it
-	old     []byte   // c-random, rust-rand, java: what it was
+	old     []byte   // c-random, rust-rand, go-rand, java: what it was
 	rust    rustState
 	java    javaState
 	code    span   // openssl, programs: where its functions are
@@ -77,13 +77,23 @@ func (p *process) scan() ([]target, uint64, error) {
 		}
 		var types typeCache
 		more := 2
-		if p.rust {
+		if p.rust || len(p.golang) > 0 {
 			more = 2 * rustNear // what is before a word may be in the block before this one
 		}
 		for i, v := range b.words[:min(b.fresh+more, len(b.words))] {
 			if p.java != nil && i > 0 && uint32(v) != 0 { // an object's class is its second word
 				if t, ok := p.javaAt(b.at+uint64(i-1)*8, uint32(v)); ok {
 					add(t)
+				}
+			}
+			if len(p.golang) > 0 && (v>>32 == goReady/8 || v>>32 == goNext) {
+				t, ok, making := p.golangAt(b.words, i, b.at+uint64(i)*8)
+				if ok {
+					add(t)
+				} else if making {
+					mu.Lock()
+					p.refilling = true
+					mu.Unlock()
 				}
 			}
 			if v == 0 || v >= 1<<32 && v != smi(64) && v != moduleName[0] && v != chacha0 && v != chachaMiddle {
@@ -388,6 +398,12 @@ func (p *process) repair(t target) error {
 			return err
 		}
 		return write(at, b)
+	case kindGo:
+		b, err := p.freshGo(t)
+		if err != nil {
+			return err
+		}
+		return write(t.at, b)
 	case kindC:
 		if old, err := p.read(t.at, len(t.old)); err != nil || !bytes.Equal(old, t.old) {
 			return errChanged

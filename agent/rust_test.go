@@ -170,7 +170,7 @@ func TestMixers(t *testing.T) {
 	}
 }
 
-// running is a program that writes all it gets from Rust's generators into rings in
+// running is a program that writes all it gets from Rust's or Go's generators into rings in
 // its memory, and what those would have given had nobody repaired them.
 type running struct {
 	pid   int
@@ -194,12 +194,17 @@ func rustRunning(held map[int][]target) (all []running, missing int) {
 		}
 		n := 0
 		for _, t := range targets {
-			if t.kind != kindRust {
+			var next []byte
+			switch t.kind {
+			case kindRust:
+				next = rustBlocks(t.old[:32], binary.LittleEndian.Uint64(t.old[32:])+4, t.rust.rounds)
+			case kindGo:
+				next = goThen(t.old)
+			default:
 				continue
 			}
 			n++
-			next := rustBlocks(t.old[:32], binary.LittleEndian.Uint64(t.old[32:])+4, t.rust.rounds)
-			r.never = append(r.never, next[32:48], next[rustReady-16:])
+			r.never = append(r.never, next[32:48], next[len(next)-64:][:16])
 		}
 		missing += max(0, len(r.rings)-n)
 		p.mem.Close()

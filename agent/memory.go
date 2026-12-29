@@ -40,6 +40,7 @@ type nature struct {
 	unnamed spans // code: files with an OpenSSL in them that do not name those
 	rust    bool  // some of its code is Rust's
 	mixers  spans // code: the functions there that are ChaCha, or like it
+	golang  spans // code: the functions that make the next numbers of Go's generators
 	java    *hotspot
 }
 
@@ -62,6 +63,7 @@ type process struct {
 	unseeded   bool     // what seeds that in every isolate was not found for sure
 	making     string   // what it was making when it was stopped
 	chacha     bool     // it was making the next bytes of SQLite's ChaCha20
+	refilling  bool     // a generator of Go's was making its next numbers
 	strangers  []string // variables that may be a library's, with random bytes it keeps ready
 	static     bool     // it brings all its code, and nothing shows what that does
 	unread     []string // files it runs code from that cannot be read

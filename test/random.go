@@ -1,0 +1,75 @@
+// Takes values from Go's generators. It keeps each busy in a thread of its own, which
+// writes all it gets round and round into a ring in its memory, and now and then a
+// value to /tmp/ticks, as programs.sh wants them. /tmp/rings has where they are.
+package main
+
+import (
+	"crypto/rand"
+	"fmt"
+	old "math/rand"
+	second "math/rand/v2"
+	"os"
+	"runtime"
+	"sync/atomic"
+	"time"
+	"unsafe"
+)
+
+const size = 1 << 20 / 8
+
+type ring struct {
+	next atomic.Uint64 // where it writes next, in bytes
+	all  [size]uint64
+}
+
+var rings []*ring
+
+func busy(name string, r *ring, one func() uint64, ticks *os.File) {
+	runtime.LockOSThread()
+	at := 0
+	for turn := 0; ; turn++ {
+		for range 1024 {
+			r.all[at] = one()
+			at = (at + 1) % size
+			r.next.Store(uint64(at) * 8)
+		}
+		if turn%64 == 0 { // each line is a generator, a value and the tick it was made in: see app.js
+			fmt.Fprintf(ticks, "%s.begins %d %d\n", name, time.Now().UnixMilli(), turn)
+			fmt.Fprintf(ticks, "%s.value %016x%016x %d\n", name, one(), one(), turn)
+		}
+		time.Sleep(time.Duration(50+turn*7%100) * time.Microsecond)
+	}
+}
+
+// brief are threads that begin and end all the time, each with a new generator.
+func brief() {
+	for {
+		done := make(chan bool)
+		go func() {
+			runtime.LockOSThread() // and is never let go, so that the thread ends
+			second.Uint64()
+			close(done)
+		}()
+		<-done
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func main() {
+	ticks, err := os.OpenFile("/tmp/ticks", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0666)
+	if err != nil {
+		panic(err)
+	}
+	places, _ := os.Create("/tmp/rings")
+	var seed [32]byte
+	rand.Read(seed[:])
+	own := second.New(second.NewChaCha8(seed))
+	for i, one := range []func() uint64{second.Uint64, second.Uint64, second.Uint64, old.Uint64, old.Uint64, own.Uint64} {
+		r := new(ring)
+		rings = append(rings, r)
+		fmt.Fprintf(places, "%x\n", uintptr(unsafe.Pointer(r)))
+		go busy(fmt.Sprintf("go-%d", i), r, one, ticks)
+	}
+	go brief()
+	select {}
+}

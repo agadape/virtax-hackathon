@@ -119,7 +119,7 @@ func (p *process) stands(t thread) (stack, places []uint64) {
 // that another moment is better, or sets p.making when nothing else will do. And
 // it marks the caches of Node's that a thread may be using.
 func (p *process) inUse(found []target) string {
-	if len(found)+len(p.keys)+len(p.unnamed)+len(p.mixers) == 0 && p.java == nil {
+	if len(found)+len(p.keys)+len(p.unnamed)+len(p.mixers)+len(p.golang) == 0 && p.java == nil {
 		return ""
 	}
 	threads, sure := p.threads()
@@ -165,6 +165,10 @@ func (p *process) uses(threads []thread, found []target) (use string) {
 			use = "an OpenSSL was at work, maybe on a key,"
 		case slices.ContainsFunc(places, p.mixers.has):
 			use = "random numbers of Rust's were being made"
+		}
+		// It calls nothing, so the stack has a place in it only when a signal came.
+		if p.golang.has(thread.pc) || slices.ContainsFunc(stack, p.golang.has) {
+			use = "random numbers of Go's were being made"
 		}
 		for _, t := range found {
 			switch {

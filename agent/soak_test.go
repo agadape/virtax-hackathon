@@ -108,7 +108,7 @@ func TestSoak(t *testing.T) {
 			var missing int
 			java = javaRunning(g.byProcess())
 			if rust, missing = rustRunning(g.byProcess()); missing > 0 {
-				fmt.Printf("SOAK %d generators of Rust's were not found\n", missing)
+				fmt.Printf("SOAK %d generators of Rust's or Go's were not found\n", missing)
 				lost += missing
 			}
 			g.repairHeld()

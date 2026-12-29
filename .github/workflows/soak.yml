@@ -7,7 +7,7 @@ on:
       long: { description: "How long for each program", default: "2m" }
   push:
     branches: [main]
-    paths: ["agent/**", "cli/**", "test/app.js", "test/plain.js", "test/hot.js", "test/keys.*", "test/pools.js", "test/libraries.Dockerfile", "test/random.*", "test/rust*", "test/rust/**", "test/Random.java", "test/java.Dockerfile", "test/images.sh", "test/start.js", "test/app.py", "test/disk.sh", "test/programs.sh", "test/soak.sh", ".github/workflows/soak.yml"]
+    paths: ["agent/**", "cli/**", "test/app.js", "test/plain.js", "test/hot.js", "test/keys.*", "test/pools.js", "test/libraries.Dockerfile", "test/random.*", "test/rust*", "test/rust/**", "test/random.go", "test/go.Dockerfile", "test/Random.java", "test/java.Dockerfile", "test/images.sh", "test/start.js", "test/app.py", "test/disk.sh", "test/programs.sh", "test/soak.sh", ".github/workflows/soak.yml"]
 permissions:
   contents: read
 concurrency:
@@ -104,6 +104,14 @@ jobs:
           - { image: rust-alpine, program: programs.sh, how: FINDS=rust-rand }
           - { image: rust-debian, program: programs.sh, how: FINDS=rust-rand }
           - { image: rust-old, program: programs.sh, how: FINDS=rust-rand }
+          - { image: go-1.22, program: programs.sh, how: FINDS=go-rand }
+          - { image: go-1.23, program: programs.sh, how: FINDS=go-rand }
+          - { image: go-1.24, program: programs.sh, how: FINDS=go-rand }
+          - { image: go-stripped, program: programs.sh, how: FINDS=go-rand }
+          - { image: go-cgo, program: programs.sh, how: FINDS=go-rand }
+          - { image: go-pie, program: programs.sh, how: FINDS=go-rand }
+          - { image: go-1.27, program: programs.sh, how: FINDS=go-rand }
+          - { image: go-1.28-rc, program: programs.sh, how: FINDS=go-rand }
           - { image: java-8-jre, program: programs.sh, how: FINDS=java-sha1prng }
           - { image: java-8-jre, program: programs.sh, how: FINDS=java-sha1prng JAVA=-XX:+UseParallelGC }
           - { image: java-11-jre, program: programs.sh, how: FINDS=java-sha1prng }
@@ -126,7 +134,7 @@ jobs:
         run: docker build --progress plain --build-arg node=${{ matrix.image }} -t libraries -f test/libraries.Dockerfile test
       - if: contains(matrix.how, 'c-random')
         run: docker build --progress plain --build-arg base=${{ matrix.image }} -t c-random -f test/random.Dockerfile test
-      - if: startsWith(matrix.image, 'rust-') || startsWith(matrix.image, 'java-')
+      - if: startsWith(matrix.image, 'rust-') || startsWith(matrix.image, 'java-') || startsWith(matrix.image, 'go-')
         run: LOCAL=1 bash test/images.sh ${{ matrix.image }}
       - name: Soak
-        run: WAIT=${{ matrix.wait || 8 }} bash test/soak.sh ${{ (startsWith(matrix.image, 'rust-') || startsWith(matrix.image, 'java-')) && format('localhost:5000/{0}:1', matrix.image) || matrix.program == 'pools.js' && 'libraries' || contains(matrix.how, 'c-random') && 'c-random' || matrix.image }} ${{ matrix.program }} ${{ inputs.long || '2m' }} ${{ matrix.how }}
+        run: WAIT=${{ matrix.wait || 8 }} bash test/soak.sh ${{ (startsWith(matrix.image, 'rust-') || startsWith(matrix.image, 'java-') || startsWith(matrix.image, 'go-')) && format('localhost:5000/{0}:1', matrix.image) || matrix.program == 'pools.js' && 'libraries' || contains(matrix.how, 'c-random') && 'c-random' || matrix.image }} ${{ matrix.program }} ${{ inputs.long || '2m' }} ${{ matrix.how }}

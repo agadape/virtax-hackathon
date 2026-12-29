@@ -1,6 +1,6 @@
-# Builds images of the test programs in Rust and in Java, and puts them into the
+# Builds images of the test programs in Rust, Go and Java, and puts them into the
 # registry of this machine's cluster.
-# usage: images.sh <rust-alpine|rust-debian|rust-old|java-<tag of eclipse-temurin>>...
+# usage: images.sh <rust-alpine|rust-debian|rust-old|go-cgo|go-pie|go-stripped|go-<version>|java-<tag of eclipse-temurin>>...
 set -eu
 cd "$(dirname "$0")"
 for name in "$@"; do
@@ -8,6 +8,10 @@ for name in "$@"; do
     rust-alpine) with=(rust=rust:1-alpine base=alpine:3.23) ;;
     rust-debian) with=(rust=rust:1-slim-trixie base=debian:trixie-slim) ;;
     rust-old) with=(rust=rust:1.68-alpine base=alpine:3.17 manifest=old.toml) ;;
+    go-cgo) with=(go=golang:1.25-trixie base=debian:trixie-slim cgo=1) ;;
+    go-pie) with=(go=golang:1.26-trixie base=debian:trixie-slim flags=-buildmode=pie) ;;
+    go-stripped) with=(go=golang:1.25-alpine flags=-ldflags=-s) ;;
+    go-*) with=("go=golang:${name#go-}-alpine") ;;
     java-*) with=("java=${name#java-}") ;;
   esac
   given=(); for w in "${with[@]}"; do given+=(--build-arg "$w"); done

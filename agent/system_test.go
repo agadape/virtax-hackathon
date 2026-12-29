@@ -21,7 +21,6 @@ func TestMakersIn(t *testing.T) {
 		"unofficial-builds.nodejs.org/download/release/v27.0.0/":           {"Node 27", secret},
 		"/index.crates.io-1949cf8c6b5b557f/rand-0.10.5/src/rngs/thread.rs": {"Rust's rand 0.10", repaired},
 		"/vendor/rand-0.6.5/src/lib.rs":                                    {"Rust's rand 0.6", playful},
-		"\xff Go buildinf:\x08\x02":                                        {"Go's math/rand", playful},
 		"SQLite format 3\x002025-07-30 19:33:53 4d8adfb30e03f9cf27f800a2c1ba3c48fb4ca1b08b0f5ed59a4d5ecbf45e20a3": {"SQLite of 2025-07-30", repaired},
 		"SQLite format 3\x002020-12-01 16:14:00 a26b6597e3ae272231b96f9982c3bcc17ddec2f2b6eb4df06a224b91089falt1": {"SQLite of 2020-12-01", playful},
 	} {

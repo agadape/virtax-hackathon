@@ -5,6 +5,8 @@ if has c-random; then
   exec c-random ticks
 elif has java; then
   exec java -Xmx${HEAP:-200m} $JAVA -cp / Random ticks
+elif has go-random; then
+  exec go-random ticks
 elif has rust-random; then
   exec rust-random ticks
 elif has redis-server || has valkey-server; then
