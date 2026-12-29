@@ -159,7 +159,13 @@ func TestTwister(t *testing.T) {
 		{"numpy with more than one number for a seed", behind(twister32, byArray, 624), true, false},
 		{"Ruby", pointed(used(twister32, 2), 100, 1, 0), true, false},
 		{"Ruby that gave nothing yet", pointed(byArray, 1, 1, 0), true, false},
-		{"Ruby that is making new words", pointed(half(twister32, 300), 624, 0, 0), true, false},
+		{"Ruby that is making new words", pointed(half(twister32, 300), 624, 0, 0), false, true},
+		{"Ruby that is making new words and still points to the end", pointed(half(twister32, 300), 624, 624, 0), false, true},
+		{"Ruby that made new words and still points to the end", pointed(used(twister32, 2), 624, 624, 0), true, false},
+		{"Ruby with a pointer to itself behind", func(at uint64) ([]byte, int) {
+			b, _ := pointed(used(twister32, 2), 100, 1, 0)(at)
+			return append(b, number(at+314*8, 0)...), 0
+		}, true, false},
 		{"PHP 8.1", pointed(used(twister32, 2), 100, 0, 1), true, false},
 		{"PHP 8.1, all given out", pointed(used(twister32, 2), 0, 0, 1), true, false},
 		{"PHP 8.4", func(uint64) ([]byte, int) { return append(number(200), twister32.lie(used(twister32, 1))...), 8 }, true, false},

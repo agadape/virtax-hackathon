@@ -84,6 +84,16 @@ func (t twister) varied(w []uint64) bool {
 	return len(seen) > t.n-4
 }
 
+// beginsAnew is whether some word of a table was just made, and those after it not yet.
+func (t twister) beginsAnew(w []uint64) bool {
+	for k := range t.n - 1 {
+		if t.made(w, k) {
+			return true
+		}
+	}
+	return false
+}
+
 // twisterAt is the one that has in this word how many of its table are given out or
 // left, or whether one there was making its table anew.
 func (p *process) twisterAt(w []uint64, i int, at uint64) (t target, ok, making bool) {
@@ -96,14 +106,23 @@ func (p *process) twisterAt(w []uint64, i int, at uint64) (t target, ok, making 
 		return target{kind: kindTwister, pid: p.pid, at: start, of: start, twister: kind, old: bytesOf(w[from : from+kind.length()]),
 			bytes: []span{{start, start + uint64(kind.length())*8}}}
 	}
-	// Ruby, and PHP until 8.1, have before it where in the table the next word is.
+	// Ruby, and PHP until 8.1, have before it where in the table the next word is. While
+	// they make a new table that may still be its end, or be its beginning already. Other
+	// pointers near a table can fit as well, so the table itself must be right too.
 	for _, from := range []int{i - 313, i - 314} {
 		if from < 0 {
 			break
 		}
 		start := at - uint64(i-from)*8
-		if left := w[i-1] - start; (left == (624-given)*4 || left == (625-given)*4) && w[i-1]%4 == 0 && twister32.varied(w[from:]) {
+		next, table := w[i-1]-start, w[from:from+twister32.length()]
+		if fits := next == (624-given)*4 || next == (625-given)*4 || given%624 == 0 && (next == 0 || next == 624*4); !fits || !twister32.varied(table) {
+			continue
+		}
+		if twister32.made(table, 623) || twister32.seeded(table) {
 			return is(twister32, from), true, false
+		}
+		if twister32.beginsAnew(table) {
+			return t, false, true
 		}
 	}
 	if more != 0 || given == 0 {
@@ -123,13 +142,8 @@ func (p *process) twisterAt(w []uint64, i int, at uint64) (t target, ok, making 
 		if kind.room*8 == kind.bits && table[len(table)-1]>>48 == 0 {
 			return false // it ends with a pointer, as if it began too late
 		}
-		for k := range kind.n - 1 {
-			if kind.made(table, k) {
-				making = true
-				return true
-			}
-		}
-		return false
+		making = kind.beginsAnew(table)
+		return making
 	}
 	// C++ and numpy have the number behind the table, PHP since 8.2 before it.
 	if i > 0 && w[i-1] != 0 && (try(twister64, i-312) || try(twister32, i-312) || try(twisterC, i-624)) {
