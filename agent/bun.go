@@ -34,7 +34,7 @@ const (
 
 var (
 	bun      = regexp.MustCompile(`/bun$`)
-	bunText  = regexp.MustCompile(`Bun/(\d+\.\d+\.\d+)\b`)
+	bunText  = regexp.MustCompile(`\b(?:Bun/|Bun v|bun-v)(\d+\.\d+\.\d+)\b`)
 	knownBun = []string{"1.5.0"} // each tried
 )
 

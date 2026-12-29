@@ -424,8 +424,8 @@ func (g *guard) makers(p *process) (all []maker) {
 		case bun.MatchString(file) && found.bun != "": // its BoringSSL is known too
 			p.bun = true
 			all = append(all, maker{"Bun " + found.bun, repaired}, maker{"Bun's Math.random", playful})
-			for _, m := range found.makers {
-				if m.name != "BoringSSL" {
+			for _, m := range found.makers { // it says that it is a Node, for what asks for one
+				if m.name != "BoringSSL" && !strings.HasPrefix(m.name, "Node ") {
 					all = append(all, m)
 				}
 			}
@@ -518,7 +518,7 @@ func readLibrary(path string, size int64) (l library, err error) {
 		names = append(names, k.named)
 	}
 	l.functions, l.variables, l.zeros, l.code, l.static = exported(whole, names...)
-	if slices.ContainsFunc(l.makers, func(m maker) bool { return m.name == "BoringSSL" }) {
+	if bytes.Contains(whole, []byte("BUN_INSPECT")) {
 		l.bun = bunIn(whole)
 	}
 	golang, makes := golangIn(whole)
