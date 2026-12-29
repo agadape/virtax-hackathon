@@ -35,11 +35,12 @@ const (
 
 var (
 	bun      = regexp.MustCompile(`/bun$`)
-	bunText  = regexp.MustCompile(`\b(?:Bun/|Bun v|bun-v)(\d+\.\d+\.\d+)\b`)
+	bunText  = regexp.MustCompile(`Bun v(\d+\.\d+\.\d+) `)
 	knownBun = []string{"1.5.0"} // each tried
 )
 
-// bunIn is the version of the Bun in a file, if the agent knows it.
+// bunIn is the version of the Bun in a file, if the agent knows it. What it looks for
+// begins with a plain text, for else 100 MB take five seconds.
 func bunIn(whole []byte) string {
 	for _, m := range bunText.FindAllSubmatch(whole, -1) {
 		if v := string(m[1]); slices.Contains(knownBun, v) {
