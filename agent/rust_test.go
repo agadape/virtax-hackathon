@@ -200,6 +200,8 @@ func rustRunning(held map[int][]target) (all []running, missing int) {
 				next = rustBlocks(t.old[:32], binary.LittleEndian.Uint64(t.old[32:])+4, t.rust.rounds)
 			case kindGo:
 				next = goThen(t.old)
+			case kindGoSource:
+				next = goSourceThen(t.old)
 			default:
 				continue
 			}

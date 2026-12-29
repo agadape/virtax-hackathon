@@ -63,8 +63,8 @@ func main() {
 	places, _ := os.Create("/tmp/rings")
 	var seed [32]byte
 	rand.Read(seed[:])
-	own := second.New(second.NewChaCha8(seed))
-	for i, one := range []func() uint64{second.Uint64, second.Uint64, second.Uint64, old.Uint64, old.Uint64, own.Uint64} {
+	own, source := second.New(second.NewChaCha8(seed)), old.New(old.NewSource(int64(seed[0])<<32|time.Now().UnixNano()))
+	for i, one := range []func() uint64{second.Uint64, second.Uint64, second.Uint64, old.Uint64, old.Uint64, own.Uint64, source.Uint64} {
 		r := new(ring)
 		rings = append(rings, r)
 		fmt.Fprintf(places, "%x\n", uintptr(unsafe.Pointer(r)))

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	old "math/rand"
 	"math/rand/v2"
 	"os"
 	"slices"
@@ -136,6 +137,104 @@ func TestGo(t *testing.T) {
 				t.Errorf("one that %s: %v, %v", c.what, found, p.refilling)
 			}
 		}
+	}
+}
+
+// goSourceThen is what a rand.NewSource gives next, by its places and its table.
+func goSourceThen(was []byte) (next []byte) {
+	w := words(was)
+	n := uint64(goTable.n)
+	for range 64 {
+		w[0], w[1] = (w[0]+n-1)%n, (w[1]+n-1)%n
+		w[2+w[1]] += w[2+w[0]]
+		next = binary.LittleEndian.AppendUint64(next, w[2+w[1]])
+	}
+	return
+}
+
+func TestGoSource(t *testing.T) {
+	const size = 3 * chunk
+	whole := (2 + goTable.n) * 8
+	mapped, err := syscall.Mmap(-1, 0, size, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_PRIVATE|syscall.MAP_ANON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Munmap(mapped)
+	mem, err := os.OpenFile("/proc/self/mem", os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mem.Close()
+	region := uint64(uintptr(unsafe.Pointer(&mapped[0])))
+	look := func(state []byte, shift int) (*process, []target) {
+		clear(mapped)
+		copy(mapped[chunk-shift:], state)
+		p := &process{pid: os.Getpid(), mem: mem, writable: spans{{region, region + size}}, nature: nature{golang: spans{{1, 2}}}}
+		found, _, err := p.scan()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p, found
+	}
+	of := func(source old.Source) []byte { // an interface: its type, and where it is
+		return unsafe.Slice((*byte)((*[2]unsafe.Pointer)(unsafe.Pointer(&source))[1]), whole)
+	}
+	for _, gave := range []int{0, 1, 273, 274, 333, 334, 335, 606, 607, 608, 5000} {
+		for _, shift := range []int{0, 8, 16, 24, whole - 8, whole, page} {
+			source := old.NewSource(rand.Int64())
+			for range gave {
+				source.Int63()
+			}
+			state := of(source)
+			p, found := look(state, shift)
+			if len(found) != 1 || found[0].kind != kindGoSource || found[0].at != region+uint64(chunk-shift+16) || p.refilling {
+				t.Fatalf("after %d numbers, %d before a block's end: %v, %v", gave, shift, found, p.refilling)
+			}
+			next := goSourceThen(found[0].old)
+			if err := p.repair(found[0]); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.repair(found[0]); err != errChanged {
+				t.Error("wrote what it did not find: ", err)
+			}
+			now := slices.Clone(mapped[chunk-shift:][:whole])
+			if !bytes.Equal(now[:16], state[:16]) || len(bytes.Trim(mapped[:chunk-shift], "\x00"))+len(bytes.Trim(mapped[chunk-shift+whole:], "\x00")) > 0 {
+				t.Error("wrote elsewhere")
+			}
+			for i := range 64 { // Go's own, as it was, gives what goSourceThen says, and else nothing of it
+				if want, got := binary.LittleEndian.Uint64(next[8*i:]), source.(old.Source64).Uint64(); want != got {
+					t.Fatalf("number %d after %d is %x, not %x", i, gave, got, want)
+				}
+			}
+			copy(state, now)
+			for range 2000 {
+				if bytes.Contains(next, binary.LittleEndian.AppendUint64(nil, source.(old.Source64).Uint64())) {
+					t.Fatal("gives what it would have given")
+				}
+			}
+		}
+	}
+	for _, c := range []struct {
+		what          string
+		first, second int64
+		found, making bool
+	}{
+		{"is new", 0, 334, true, false},
+		{"has moved the first place", 99, 434, false, true},
+		{"has moved the first below 0", -1, 334, false, true},
+		{"has moved the second below 0", 272, -1, false, true},
+		{"has the second at 0", 273, 0, true, false},
+		{"has moved the first, with the second at 0", 272, 0, false, true},
+		{"has other places", 100, 100, false, false},
+		{"has a place outside", 607, 334, false, false},
+	} {
+		p, found := look(append(bytesOf([]uint64{uint64(c.first), uint64(c.second)}), fresh(whole-16)...), 64)
+		if len(found) == 1 != c.found || p.refilling != c.making {
+			t.Errorf("one that %s: %v, %v", c.what, found, p.refilling)
+		}
+	}
+	if p, found := look(append(bytesOf([]uint64{0, 334}), make([]byte, whole-16)...), 64); len(found) > 0 || p.refilling {
+		t.Error("took zeros for one")
 	}
 }
 

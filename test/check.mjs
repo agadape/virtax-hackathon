@@ -12,7 +12,7 @@ const forPlay = ["Math.random", "new Random()", "ThreadLocalRandom"];
 const cases = [
   ...["node:20-alpine", "node:22-alpine", "node:24-alpine", "node:26-alpine", "node:26-slim"].map((image) => ({ image, ...node, state: "protected" })),
   ...["python:3.12-slim", "python:3.14-alpine"].map((image) => ({ image, ...python, state: "protected" })),
-  { image: "golang:1.25-alpine", copied: ["math/rand.New()"], own: ["crypto/rand", "EC private key"], state: "partial", left: ["math/rand.New()"] },
+  { image: "golang:1.25-alpine", copied: ["math/rand.New()"], own: ["crypto/rand", "EC private key"], state: "protected" },
   ...["ruby:3.4-alpine", "ruby:4.0-slim"].map((image) => ({ image, copied: ["rand", "Random.new"], own: ["SecureRandom.hex", "SecureRandom.uuid"], state: "protected" })),
   { image: "php:8.4-cli-alpine", copied: ["mt_rand", "Mt19937", "lcg_value"], own: ["random_bytes", "Randomizer"], state: "partial", left: ["lcg_value"] },
   { image: "oven/bun:1-alpine", copied: ["Math.random"], state: "refused" },

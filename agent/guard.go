@@ -230,6 +230,9 @@ func (g *guard) look(deadline time.Time) (wait time.Duration) {
 		if len(p.twisted) > 0 && count(targets)[kindTwister] == 0 {
 			g.warn("process %d (%s): the agent did not find the Mersenne Twister of %s, if there is one yet", pid, filepath.Base(p.exe), strings.Join(p.twisted, ", "))
 		}
+		if p.otherNumpy {
+			g.warn("process %d (%s): numpy's Philox or SFC64 is not repaired", pid, filepath.Base(p.exe))
+		}
 		p.mem.Close()
 		if err != nil {
 			g.refuse("process %d was not read whole: %v", pid, err)
@@ -299,7 +302,7 @@ func (g *guard) keeps(kind string) bool {
 	if kind == kindSeed {
 		kind = kindV8
 	}
-	return slices.Contains([]string{kindV8, kindPython, kindMySQL, kindPostgres, kindC, kindTwister}, kind) && slices.Contains(g.config.Keep, kind)
+	return slices.Contains([]string{kindV8, kindPython, kindMySQL, kindPostgres, kindC, kindTwister, kindGoSource, kindNumpy}, kind) && slices.Contains(g.config.Keep, kind)
 }
 
 // afterFork runs in the copy: nothing of the application has run yet.

@@ -313,7 +313,7 @@ var makersNamed = []struct {
 	{regexp.MustCompile(`/lib(mbedcrypto|tfpsacrypto)[.-]`), maker{"Mbed TLS", secret}},
 	{regexp.MustCompile(`/libwolfssl[.-]`), maker{"wolfSSL", secret}},
 	{regexp.MustCompile(`/mongo[ds]$`), maker{"MongoDB's SecureRandom", secret}},
-	{regexp.MustCompile(`/numpy/random/`), maker{"numpy's default_rng()", playful}},
+	{regexp.MustCompile(`/numpy/random/`), maker{"numpy's random", repaired}},
 	{regexp.MustCompile(`/libruby[.-]|/ruby[\d.]*$`), maker{"Ruby's Random", repaired}},
 	{regexp.MustCompile(`/(lib)?php[\d.]*(-fpm|-cgi|\.so)?$`), maker{"PHP's lcg_value()", playful}},
 	{regexp.MustCompile(`/beam\.smp$`), maker{"Erlang's rand", playful}},
@@ -449,6 +449,12 @@ func (g *guard) makers(p *process) (all []maker) {
 		if s := in(found.golang); found.golang.to > 0 && p.code[i].has(s.from) {
 			p.golang = append(p.golang, s)
 		}
+		if m := numpyFile.FindStringSubmatch(file); m != nil {
+			p.numpy = append(p.numpy, p.code[i])
+			if m[1] == "pcg64" {
+				p.pcg = append(p.pcg, p.code[i])
+			}
+		}
 		clear := understood.MatchString(file) || quiet.MatchString(file) || inJava && libapr.MatchString(file) ||
 			!found.rust && slices.ContainsFunc(all[from:], func(m maker) bool { return !isOpenSSL(m) })
 		for _, k := range keepers {
@@ -469,7 +475,7 @@ func (g *guard) makers(p *process) (all []maker) {
 		}
 		p.static = p.static || found.static && file == p.exe
 	}
-	for _, s := range []spans{p.keys, p.mixers, p.golang} {
+	for _, s := range []spans{p.keys, p.mixers, p.golang, p.numpy, p.pcg} {
 		slices.SortFunc(s, func(a, b span) int { return cmp.Compare(a.from, b.from) })
 	}
 	return

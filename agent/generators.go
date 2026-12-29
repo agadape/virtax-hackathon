@@ -25,11 +25,11 @@ type target struct {
 	pid     int
 	at      uint64   // what is written
 	of      uint64   // whose it is: V8 leaves old copies of what it moved, and each is written
-	state   uint64   // v8-math: the generator's two words; v8-seed: what points to it; node, pools: the first cache's variable
+	state   uint64   // v8-math: the generator's two words; v8-seed: what points to it; numpy: the same; node, pools: the first cache's variable
 	form    form     // v8-math: how a number is made of the state
 	left    uint64   // v8-math: the variable that says how many numbers are left
 	was     []uint64 // v8-seed, programs: its numbers, which proved it
-	old     []byte   // c-random, rust-rand, go-rand, java, twister: what it was
+	old     []byte   // c-random, rust-rand, go-rand, go-source, numpy, java, twister: what it was
 	twister twister
 	rust    rustState
 	java    javaState
@@ -81,7 +81,7 @@ func (p *process) scan() ([]target, uint64, error) {
 		if p.rust || len(p.golang) > 0 {
 			more = 2 * rustNear // what is before a word may be in the block before this one
 		}
-		if p.twister {
+		if p.twister || len(p.golang) > 0 {
 			more = 640
 		}
 		for i, v := range b.words[:min(b.fresh+more, len(b.words))] {
@@ -97,6 +97,26 @@ func (p *process) scan() ([]target, uint64, error) {
 				} else if making {
 					mu.Lock()
 					p.refilling = true
+					mu.Unlock()
+				}
+			}
+			if len(p.golang) > 0 && i > 0 && (v < uint64(goTable.n) || v == math.MaxUint64) {
+				t, ok, making := p.goSourceAt(b.words, i, b.at+uint64(i)*8)
+				if ok {
+					add(t)
+				} else if making {
+					mu.Lock()
+					p.refilling = true
+					mu.Unlock()
+				}
+			}
+			if len(p.numpy) > 0 && i > 0 && v>>47 == 0 && p.numpy.has(v) {
+				t, ok, other := p.numpyAt(b.words, i)
+				if ok {
+					add(t)
+				} else if other {
+					mu.Lock()
+					p.otherNumpy = true
 					mu.Unlock()
 				}
 			}
@@ -426,6 +446,19 @@ func (p *process) repair(t target) error {
 			return err
 		}
 		return write(t.at, b)
+	case kindGoSource:
+		if old, err := p.read(t.at-16, len(t.old)); err != nil || !bytes.Equal(old, t.old) {
+			return errChanged
+		}
+		return write(t.at, fresh(len(t.old)-16))
+	case kindNumpy:
+		if s, ok := p.numpyState(t.state); !ok || !bytes.Equal(bytesOf(s), t.old) {
+			return errChanged
+		}
+		if err := write(t.at, fresh(16)); err != nil {
+			return err
+		}
+		return write(t.state+12, fresh(4)) // half of a number may be left for the next one of 32 bits
 	case kindC:
 		if old, err := p.read(t.at, len(t.old)); err != nil || !bytes.Equal(old, t.old) {
 			return errChanged

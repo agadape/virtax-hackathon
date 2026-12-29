@@ -170,6 +170,9 @@ func (p *process) uses(threads []thread, found []target) (use string) {
 		if p.golang.has(thread.pc) || slices.ContainsFunc(stack, p.golang.has) {
 			use = "random numbers of Go's were being made"
 		}
+		if p.pcg.has(thread.pc) {
+			use = "random numbers of numpy's were being made"
+		}
 		for _, t := range found {
 			switch {
 			case !thread.computing:

@@ -15,12 +15,15 @@ import (
 // and which blocks of ChaCha8 they are. So it proves itself: only from that seed and
 // that count does ChaCha8 make those numbers.
 const (
-	kindGo = "go-rand"
+	kindGo       = "go-rand"
+	kindGoSource = "go-source"
 
 	goReady = 32 * 8        // how many bytes it makes at a time
 	goWords = goReady/8 + 4 // how many words from its first to how many are given out
 	goLast  = 12            // the count of the last blocks that it makes with one seed
 	goNext  = goReady/8 - 4 // where among those the next seed is
+
+	goApart = 334 // how far apart the two places in the table of a rand.NewSource are
 )
 
 var goVersion = regexp.MustCompile(`(?s)^.go1\.(\d+)`)
@@ -31,8 +34,6 @@ var knownGo = []string{"22", "23", "24", "25", "26", "27", "28"}
 // goMore are functions that make, or keep, random numbers in a way that proves
 // nothing. A program has their names if it calls them, also without its symbols.
 var goMore = []struct{ function, what string }{
-	{"math/rand.NewSource", "a generator that it made with rand.NewSource"},
-	{"math/rand.Seed", "math/rand after rand.Seed"},
 	{"math/rand.Read", "up to 7 bytes that math/rand.Read has left"},
 	{"math/rand/v2.NewPCG", "a generator that it made with rand.NewPCG"},
 	{"math/rand/v2.(*PCG).Uint64", "a generator that it made with rand.NewPCG"},
@@ -148,6 +149,28 @@ func (p *process) freshGo(t target) ([]byte, error) {
 	}
 	seed := fresh(32)
 	return append(goBlocks(seed, uint32(t.old[32])), seed...), nil
+}
+
+// goTable is that of a rand.NewSource, of which math/rand has one too after rand.Seed.
+// Each number is the sum of two in it, and takes the place of one of them.
+var goTable = twister{n: 607, bits: 64, room: 8}
+
+// goSourceAt is the one that has in this word the second of its two places in the
+// table, or whether one there was between moving the first and the second.
+func (p *process) goSourceAt(w []uint64, i int, at uint64) (t target, ok, making bool) {
+	first, second, n := int64(w[i-1]), int64(w[i]), int64(goTable.n)
+	if first < -1 || first >= n || second < -1 || second >= n || i+goTable.n >= len(w) {
+		return
+	}
+	off := (second - first - goApart + 2*n) % n
+	if off > 1 || !goTable.varied(w[i+1:]) {
+		return
+	}
+	if off == 1 || first < 0 || second < 0 { // each goes down by one, and from 0 to the end
+		return t, false, true
+	}
+	from := at + 8
+	return target{kind: kindGoSource, pid: p.pid, at: from, of: from, old: bytesOf(w[i-1 : i+1+goTable.n]), bytes: []span{{from, from + uint64(goTable.length())*8}}}, true, false
 }
 
 // golangLacks is whether fewer generators were found than there must be. The runtime

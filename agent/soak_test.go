@@ -72,7 +72,7 @@ func TestSoak(t *testing.T) {
 		start := time.Now()
 		var rust []running
 		var java []javaRing
-		var tables []target
+		var tables, numpy []target
 		g.hold(start.Add(hookBudget))
 		if g.report.State == "held" {
 			for pid := range g.busy {
@@ -113,8 +113,11 @@ func TestSoak(t *testing.T) {
 				lost += missing
 			}
 			for _, target := range g.held {
-				if target.kind == kindTwister {
+				switch target.kind {
+				case kindTwister:
 					tables = append(tables, target)
+				case kindNumpy:
+					numpy = append(numpy, target)
 				}
 			}
 			g.repairHeld()
@@ -126,7 +129,7 @@ func TestSoak(t *testing.T) {
 		for _, r := range rust {
 			lost += r.lost()
 		}
-		lost += twistersLost(tables)
+		lost += twistersLost(tables) + numpyLost(numpy)
 		for _, r := range java {
 			lost += r.lost()
 		}

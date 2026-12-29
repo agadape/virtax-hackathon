@@ -108,7 +108,8 @@ jobs:
           - { image: "php:8.2-cli", program: random.php, how: FINDS=mersenne-twister }
           - { image: "php:8.3-cli-alpine", program: random.php, how: FINDS=mersenne-twister }
           - { image: "php:8.5-cli-alpine", program: random.php, how: FINDS=mersenne-twister }
-          - { image: "python-numpy", program: random_numpy.py, how: FINDS=mersenne-twister }
+          - { image: python-numpy, program: random_numpy.py, how: FINDS=numpy-random }
+          - { image: python-numpy-old, program: random_numpy.py, how: FINDS=numpy-random }
           - { image: "debian:trixie-slim", program: programs.sh, how: FINDS=mersenne-twister, cpp: 1 }
           - { image: "alpine:3.23", program: programs.sh, how: FINDS=mersenne-twister, cpp: 1 }
           - { image: "ubuntu:20.04", program: programs.sh, how: FINDS=mersenne-twister, cpp: 1 }
@@ -143,6 +144,8 @@ jobs:
         run: printf 'FROM python:3.14-alpine\nRUN pip install -q cryptography\n' | docker build -q -t python-cryptography -
       - if: matrix.image == 'python-numpy'
         run: printf 'FROM python:3.14-slim\nRUN pip install -q numpy\n' | docker build -q -t python-numpy -
+      - if: matrix.image == 'python-numpy-old'
+        run: printf 'FROM python:3.9-slim\nRUN pip install -q numpy==1.21.6\n' | docker build -q -t python-numpy-old -
       - if: matrix.cpp
         run: docker build --progress plain --build-arg base=${{ matrix.image }} -t cpp-twister --target cpp-twister -f test/random.Dockerfile test
       - if: matrix.program == 'pools.js'

@@ -41,6 +41,8 @@ type nature struct {
 	rust    bool  // some of its code is Rust's
 	mixers  spans // code: the functions there that are ChaCha, or like it
 	golang  spans // code: the functions that make the next numbers of Go's generators
+	numpy   spans // code: the files of numpy's that have one of its newer generators each
+	pcg     spans // code: and those of them that are PCG64
 	java    *hotspot
 }
 
@@ -64,6 +66,7 @@ type process struct {
 	making     string   // what it was making when it was stopped
 	chacha     bool     // it was making the next bytes of SQLite's ChaCha20
 	refilling  bool     // a generator was making its next numbers, and so was not found
+	otherNumpy bool     // it has one of numpy's that is no PCG64
 	twister    bool     // some of its code may be that of a Mersenne Twister
 	twisted    []string // files that take randomness for nothing else, as far as one sees
 	strangers  []string // variables that may be a library's, with random bytes it keeps ready
