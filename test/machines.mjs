@@ -8,6 +8,7 @@ import { fork, report, start } from "../cli/guard.js";
 const client = await connect();
 const network = await client.network.get(process.env.NET);
 const [nodeApp, keysApp, startApp, bytesApp, pyApp, pyKeys, disk] = ["app.js", "keys.js", "start.js", "bytes.js", "app.py", "keys.py", "disk.sh"].map((name) => readFileSync(new URL(name, import.meta.url), "utf8"));
+const source = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
 // The machine outlives the program, so that a program that died can be asked why.
 const keep = (run) => ["sh", "-c", `${run} 2>/tmp/errors; echo "ended with $?" >>/tmp/errors; sleep 9999`];
 const from = (image) => (image.includes("/") ? image : `docker.io/library/${image}`);
@@ -46,6 +47,12 @@ const cases = [
   { name: "node20 keys sync", ...node("node:20-alpine", { SRC: keysApp, SYNC: "1" }) },
   ...["alpine", "debian", "old"].map((on) => ({ name: `rust ${on}`, image: `${process.env.IP}:5000/rust-${on}:1`, command: keep("rust-random ticks"), env: {} })),
   ...["8-jre", "17-jre-alpine", "25-jre-alpine"].map((java) => ({ name: `java ${java}`, image: `${process.env.IP}:5000/java-${java}:1`, command: keep("java -cp / Random ticks"), env: {}, states: ["partial"], kept: ["Math.random"] })),
+  ...["go-stripped", "go-cgo"].map((name) => ({ name, image: `${process.env.IP}:5000/${name}:1`, command: keep("go-random ticks"), env: {} })),
+  { name: "cpp", image: `${process.env.IP}:5000/cpp:1`, command: keep("cpp-twister"), env: {}, states: ["protected", "partial"] },
+  ...["ruby:3.4-alpine", "ruby:4.0-slim"].map((image) => ({ name: image.replace(":", ""), image: from(image), command: keep('ruby -e "$SRC"'), env: { SRC: source("random.rb") } })),
+  ...["php:8.2-cli", "php:8.5-cli-alpine"].map((image) => ({ name: image.replace(":", ""), image: from(image), command: keep('php -r "$SRC"'), env: { SRC: source("random.php") }, states: ["partial"] })),
+  { name: "numpy", image: `${process.env.IP}:5000/python-numpy:1`, command: keep('python -c "$SRC"'), env: { SRC: source("random_numpy.py") }, states: ["partial"] },
+  { name: "ruby keep", image: from("ruby:3.4-alpine"), command: keep('ruby -e "$SRC"'), env: { SRC: source("random.rb") }, config: { keep: ["mersenne-twister"] }, kept: ["rand", "own", "bytes", "shuffle"] },
   { name: "python3.15", ...python("python:3.15-slim") },
   { name: "python3.14", ...python("python:3.14-alpine") },
   { name: "python3.14 late", ...python("python:3.14-alpine", LATE) },

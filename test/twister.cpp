@@ -14,9 +14,11 @@ template <class G> void busy(std::string name, G &one) {
   setvbuf(ticks, nullptr, _IOLBF, 0);
   unsigned long long all = 0;
   for (long turn = 0;; turn++) {
+    auto now = std::chrono::system_clock::now().time_since_epoch();
+    fprintf(ticks, "%s.begins %lld %ld\n", name.c_str(), static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(now).count()), turn);
     for (int i = 0; i < 1000; i++) all ^= one();
     unsigned long long a = one(), b = one(), c = one(), d = one();
-    fprintf(ticks, "%s.value %016llx%016llx%016llx%016llx\n", name.c_str(), a, b, c, d);
+    fprintf(ticks, "%s.value %016llx%016llx%016llx%016llx %ld\n", name.c_str(), a, b, c, d, turn);
     if (all == 1) puts("odd");
     std::this_thread::sleep_for(std::chrono::microseconds(200 + turn * 7 % 300));
   }

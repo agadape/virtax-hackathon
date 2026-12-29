@@ -120,6 +120,9 @@ func (p *process) twisterAt(w []uint64, i int, at uint64) (t target, ok, making 
 			t, ok = is(kind, from), true
 			return true
 		}
+		if kind.room*8 == kind.bits && table[len(table)-1]>>48 == 0 {
+			return false // it ends with a pointer, as if it began too late
+		}
 		for k := range kind.n - 1 {
 			if kind.made(table, k) {
 				making = true

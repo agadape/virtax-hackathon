@@ -365,7 +365,7 @@ type library struct {
 	unnamed   bool            // it has an OpenSSL in it, and does not name what makes keys
 	static    bool            // it brings all its code
 	rust      bool
-	twister bool // it has the numbers of a Mersenne Twister in it
+	twister   bool   // it has the numbers of a Mersenne Twister in it
 	golang    span   // in Go's: the function that makes the next numbers of its generators
 	mixers    []span // in Rust's: the functions that are ChaCha, or like it
 }
