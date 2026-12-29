@@ -161,7 +161,7 @@ A copy that does not run says why where its owner looks first, in `vx machine lo
 ```toml
 [[cluster.guest_services]]
 name = "forkaudit"
-image = "ghcr.io/agadape/forkaudit:1.1.0"
+image = "ghcr.io/agadape/forkaudit:1.1.1"
 command = ["/agent"]
 hooks = ["before-capture", "after-start-from-point", "after-wake"]
 ```
@@ -174,9 +174,9 @@ vx disk wait "$BOOT"
 M=$(vx machine create "$BOOT" --name app --service forkaudit --wait --json | jq -r .id)
 ```
 
-The image is for x86-64, and nothing is in it but the agent. It was built from the tag [`v1.1.0`](https://github.com/agadape/virtax-hackathon/tree/v1.1.0) by [this run](https://github.com/agadape/virtax-hackathon/actions/runs/52089013710), and a number is never given twice. It was [added in this way](https://github.com/agadape/virtax-hackathon/actions/runs/52089158532) to a cluster that had none, and the whole proof ran with it there. Version 1.0.0 is there too, and knows neither Rust's generators nor Java's.
+The image is for x86-64, and nothing is in it but the agent. It was built from the tag [`v1.1.1`](https://github.com/agadape/virtax-hackathon/tree/v1.1.1) by [this run](https://github.com/agadape/virtax-hackathon/actions/runs/52412911943), and a number is never given twice. It was [added in this way](https://github.com/agadape/virtax-hackathon/actions/runs/52413343422) to a cluster that had none, and the whole proof ran with it there, and so did the cases with Java. The agent in it is, byte for byte, what the code that was tested below gives.
 
-**Do not use 1.1.0 for Java.** It may take a `SHA1PRNG` for idle that a thread is in, and the program then fails with a `NullPointerException`. That happened to the test program with Java 8 in 9 of 36 runs of two minutes. The code here calls itself 1.1.1 and has this repaired: 27 such runs went well, and so did all of the tests below. `setup.sh` builds the agent from this code.
+**Do not use the older images.** 1.1.0 may take a Java `SHA1PRNG` for idle that a thread is in, and the program then fails with a `NullPointerException`. That happened to the test program with Java 8 in 9 of 36 runs of two minutes. With 1.1.1 all 27 such runs went well. 1.0.0 knows neither Rust's generators nor Java's.
 
 To build it yourself instead, for a registry that your workers can reach:
 
