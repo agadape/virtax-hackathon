@@ -162,6 +162,9 @@ func (p *process) goSourceAt(w []uint64, i int, at uint64) (t target, ok, making
 	if first < -1 || first >= n || second < -1 || second >= n || i+goTable.n >= len(w) {
 		return
 	}
+	if v := int64(w[i+1]); -1 <= v && v < n {
+		return // this is what is before one, and its first place
+	}
 	off := (second - first - goApart + 2*n) % n
 	if off > 1 || !goTable.varied(w[i+1:]) {
 		return

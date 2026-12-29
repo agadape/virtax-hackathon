@@ -214,6 +214,17 @@ func TestGoSource(t *testing.T) {
 			}
 		}
 	}
+	// What is before it may look like the first of its places, and the first like the second.
+	for first := range int64(goTable.n) {
+		places := []uint64{0, uint64(first), uint64(first+goApart) % uint64(goTable.n)}
+		for _, before := range []uint64{0, 1, uint64(goTable.n) - 1, uint64(first+int64(goTable.n)-goApart) % uint64(goTable.n), 1<<64 - 1} {
+			places[0] = before
+			p, found := look(append(bytesOf(places), fresh(whole-16)...), 64)
+			if len(found) != 1 || found[0].at != region+chunk-64+24 || p.refilling {
+				t.Fatalf("with its first place at %d, and %d before it: %v, %v", first, int64(before), found, p.refilling)
+			}
+		}
+	}
 	for _, c := range []struct {
 		what          string
 		first, second int64
