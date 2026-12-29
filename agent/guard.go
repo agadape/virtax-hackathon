@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -224,7 +225,10 @@ func (g *guard) look(deadline time.Time) (wait time.Duration) {
 			use = "SQLite was making random bytes"
 		}
 		if use == "" && (p.refilling || p.golangLacks(count(targets)[kindGo])) {
-			use = "a generator of Go's was about to make numbers"
+			use = "a generator was making its next numbers"
+		}
+		if len(p.twisted) > 0 && count(targets)[kindTwister] == 0 {
+			g.warn("process %d (%s): the agent did not find the Mersenne Twister of %s, if there is one yet", pid, filepath.Base(p.exe), strings.Join(p.twisted, ", "))
 		}
 		p.mem.Close()
 		if err != nil {
@@ -295,7 +299,7 @@ func (g *guard) keeps(kind string) bool {
 	if kind == kindSeed {
 		kind = kindV8
 	}
-	return slices.Contains([]string{kindV8, kindPython, kindMySQL, kindPostgres, kindC}, kind) && slices.Contains(g.config.Keep, kind)
+	return slices.Contains([]string{kindV8, kindPython, kindMySQL, kindPostgres, kindC, kindTwister}, kind) && slices.Contains(g.config.Keep, kind)
 }
 
 // afterFork runs in the copy: nothing of the application has run yet.

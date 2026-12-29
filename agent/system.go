@@ -298,6 +298,8 @@ func makersIn(whole []byte) (found []maker) {
 	return
 }
 
+var python = regexp.MustCompile(`/(lib)?python3\.\d+(\.so[\d.]*)?$`)
+
 // makersNamed are those known by the name of a file.
 var makersNamed = []struct {
 	file *regexp.Regexp
@@ -311,11 +313,11 @@ var makersNamed = []struct {
 	{regexp.MustCompile(`/lib(mbedcrypto|tfpsacrypto)[.-]`), maker{"Mbed TLS", secret}},
 	{regexp.MustCompile(`/libwolfssl[.-]`), maker{"wolfSSL", secret}},
 	{regexp.MustCompile(`/mongo[ds]$`), maker{"MongoDB's SecureRandom", secret}},
-	{regexp.MustCompile(`/numpy/random/`), maker{"numpy.random", playful}},
-	{regexp.MustCompile(`/libruby[.-]|/ruby[\d.]*$`), maker{"Ruby's Random", playful}},
-	{regexp.MustCompile(`/(lib)?php[\d.]*(-fpm|-cgi|\.so)?$`), maker{"PHP's mt_rand", playful}},
+	{regexp.MustCompile(`/numpy/random/`), maker{"numpy's default_rng()", playful}},
+	{regexp.MustCompile(`/libruby[.-]|/ruby[\d.]*$`), maker{"Ruby's Random", repaired}},
+	{regexp.MustCompile(`/(lib)?php[\d.]*(-fpm|-cgi|\.so)?$`), maker{"PHP's lcg_value()", playful}},
 	{regexp.MustCompile(`/beam\.smp$`), maker{"Erlang's rand", playful}},
-	{regexp.MustCompile(`/(lib)?python3\.\d+(\.so[\d.]*)?$`), maker{"Python's random", repaired}},
+	{python, maker{"Python's random", repaired}},
 	{regexp.MustCompile(`/(lib)?python3\.\d+t`), maker{"the random of a Python without its lock", playful}},
 }
 
@@ -330,6 +332,8 @@ var signs = append(slices.Clone(kernels), "arc4random", "13random_device", "rand
 // kernels are those of them that ask the kernel. All of Rust does, for how it sorts
 // its tables. What keeps more there has a name of its own.
 var kernels = []string{"/dev/urandom", "/dev/random", "getrandom", "getentropy"}
+
+const aTwister = "a Mersenne Twister" // as a sign
 
 // twisters are the numbers that a Mersenne Twister has in its code, of 32 and of 64
 // bits. C++ puts one into every program that uses it, where it has no name.
@@ -361,6 +365,7 @@ type library struct {
 	unnamed   bool            // it has an OpenSSL in it, and does not name what makes keys
 	static    bool            // it brings all its code
 	rust      bool
+	twister bool // it has the numbers of a Mersenne Twister in it
 	golang    span   // in Go's: the function that makes the next numbers of its generators
 	mixers    []span // in Rust's: the functions that are ChaCha, or like it
 }
@@ -454,6 +459,11 @@ func (g *guard) makers(p *process) (all []maker) {
 				}
 			}
 		}
+		p.twister = p.twister || found.twister && !python.MatchString(file) // Python's is known by its type
+		if !clear && found.takes == aTwister {
+			p.twisted = append(p.twisted, filepath.Base(file))
+			clear = true
+		}
 		if !clear && (found.takes != "" || found.uses && file == p.exe) {
 			p.unknown = append(p.unknown, filepath.Base(file))
 		}
@@ -511,10 +521,8 @@ func readLibrary(path string, size int64) (l library, err error) {
 			l.takes = sign
 		}
 	}
-	for _, numbers := range twisters {
-		if l.takes == "" && !slices.ContainsFunc(numbers, func(n uint32) bool { return !bytes.Contains(whole, binary.LittleEndian.AppendUint32(nil, n)) }) {
-			l.takes = "a Mersenne Twister"
-		}
+	if l.twister = isTwister(whole); l.takes == "" && l.twister {
+		l.takes = aTwister
 	}
 	// What Rust makes of such bytes is in rand too, and AWS's kind of OpenSSL takes new ones each time.
 	l.uses = !l.rust && (bytes.Contains(whole, []byte("RAND_bytes")) || bytes.Contains(whole, []byte("RAND_priv_bytes")))
@@ -568,5 +576,5 @@ func (g *guard) judge(p *process) (knows map[string]bool, sure bool) {
 		g.warn("process %d (%s): the agent does not know what %s may keep of the randomness taken", p.pid, filepath.Base(p.exe), strings.Join(slices.Compact(p.unknown), ", "))
 	}
 	p.node = knows["Node"]
-	return knows, len(all)+len(p.unknown) > 0 || p.rust || !p.static || still
+	return knows, len(all)+len(p.unknown)+len(p.twisted) > 0 || p.rust || !p.static || still
 }

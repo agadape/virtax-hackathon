@@ -10,6 +10,8 @@ const runtimes = [
   { image: /(^|\/)bun(:|@|$)/, source: "server.js", run: 'exec bun -e "$PROGRAM"', ask: `bun -e ${fetched}` },
   { image: /(^|\/)python(:|@|$)/, source: "server.py", run: 'exec python -c "$PROGRAM"', ask: `python -c 'import urllib.request as u; print(u.urlopen("${at}").read().decode())'` },
   { image: /(^|\/)golang(:|@|$)/, source: "server.go", run: 'cd /tmp && printf %s "$PROGRAM" > main.go && go build -o server main.go && exec ./server', ask: `wget -qO- ${at} || curl -fsS ${at}` },
+  { image: /(^|\/)ruby(:|@|$)/, source: "server.rb", run: 'exec ruby -e "$PROGRAM"', ask: `ruby -rnet/http -e 'puts Net::HTTP.get(URI("${at}"))'` },
+  { image: /(^|\/)php(:|@|$)/, source: "server.php", run: 'exec php -r "$PROGRAM"', ask: `php -r 'echo file_get_contents("${at}");'` },
 ];
 
 /** An image as registries name it: Docker's short names are those of its Hub. */

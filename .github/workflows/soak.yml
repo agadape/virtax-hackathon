@@ -7,7 +7,7 @@ on:
       long: { description: "How long for each program", default: "2m" }
   push:
     branches: [main]
-    paths: ["agent/**", "cli/**", "test/app.js", "test/plain.js", "test/hot.js", "test/keys.*", "test/pools.js", "test/libraries.Dockerfile", "test/random.*", "test/rust*", "test/rust/**", "test/random.go", "test/go.Dockerfile", "test/Random.java", "test/java.Dockerfile", "test/images.sh", "test/start.js", "test/app.py", "test/disk.sh", "test/programs.sh", "test/soak.sh", ".github/workflows/soak.yml"]
+    paths: ["agent/**", "cli/**", "test/app.js", "test/plain.js", "test/hot.js", "test/keys.*", "test/pools.js", "test/libraries.Dockerfile", "test/random*", "test/twister.cpp", "test/rust*", "test/rust/**", "test/random.go", "test/go.Dockerfile", "test/Random.java", "test/java.Dockerfile", "test/images.sh", "test/start.js", "test/app.py", "test/disk.sh", "test/programs.sh", "test/soak.sh", ".github/workflows/soak.yml"]
 permissions:
   contents: read
 concurrency:
@@ -101,6 +101,17 @@ jobs:
           - { image: "ubuntu:26.04", program: programs.sh, how: FINDS=c-random }
           - { image: "alpine:3.23", program: programs.sh, how: FINDS=c-random }
           - { image: "alpine:3.17", program: programs.sh, how: FINDS=c-random }
+          - { image: "ruby:2.7-alpine", program: random.rb, how: FINDS=mersenne-twister }
+          - { image: "ruby:3.4-alpine", program: random.rb, how: FINDS=mersenne-twister }
+          - { image: "ruby:4.0-slim", program: random.rb, how: FINDS=mersenne-twister }
+          - { image: "php:8.1-cli-alpine", program: random.php, how: FINDS=mersenne-twister }
+          - { image: "php:8.2-cli", program: random.php, how: FINDS=mersenne-twister }
+          - { image: "php:8.3-cli-alpine", program: random.php, how: FINDS=mersenne-twister }
+          - { image: "php:8.5-cli-alpine", program: random.php, how: FINDS=mersenne-twister }
+          - { image: "python-numpy", program: random_numpy.py, how: FINDS=mersenne-twister }
+          - { image: "debian:trixie-slim", program: programs.sh, how: FINDS=mersenne-twister, cpp: 1 }
+          - { image: "alpine:3.23", program: programs.sh, how: FINDS=mersenne-twister, cpp: 1 }
+          - { image: "ubuntu:20.04", program: programs.sh, how: FINDS=mersenne-twister, cpp: 1 }
           - { image: rust-alpine, program: programs.sh, how: FINDS=rust-rand }
           - { image: rust-debian, program: programs.sh, how: FINDS=rust-rand }
           - { image: rust-old, program: programs.sh, how: FINDS=rust-rand }
@@ -130,6 +141,10 @@ jobs:
           docker run --rm -v "$PWD/agent:/src" -w /src -e CGO_ENABLED=0 golang:1.25 go test -c -o soak.test .
       - if: matrix.image == 'python-cryptography'
         run: printf 'FROM python:3.14-alpine\nRUN pip install -q cryptography\n' | docker build -q -t python-cryptography -
+      - if: matrix.image == 'python-numpy'
+        run: printf 'FROM python:3.14-slim\nRUN pip install -q numpy\n' | docker build -q -t python-numpy -
+      - if: matrix.cpp
+        run: docker build --progress plain --build-arg base=${{ matrix.image }} -t cpp-twister --target cpp-twister -f test/random.Dockerfile test
       - if: matrix.program == 'pools.js'
         run: docker build --progress plain --build-arg node=${{ matrix.image }} -t libraries -f test/libraries.Dockerfile test
       - if: contains(matrix.how, 'c-random')
@@ -137,4 +152,4 @@ jobs:
       - if: startsWith(matrix.image, 'rust-') || startsWith(matrix.image, 'java-') || startsWith(matrix.image, 'go-')
         run: LOCAL=1 bash test/images.sh ${{ matrix.image }}
       - name: Soak
-        run: WAIT=${{ matrix.wait || 8 }} bash test/soak.sh ${{ (startsWith(matrix.image, 'rust-') || startsWith(matrix.image, 'java-') || startsWith(matrix.image, 'go-')) && format('localhost:5000/{0}:1', matrix.image) || matrix.program == 'pools.js' && 'libraries' || contains(matrix.how, 'c-random') && 'c-random' || matrix.image }} ${{ matrix.program }} ${{ inputs.long || '2m' }} ${{ matrix.how }}
+        run: WAIT=${{ matrix.wait || 8 }} bash test/soak.sh ${{ (startsWith(matrix.image, 'rust-') || startsWith(matrix.image, 'java-') || startsWith(matrix.image, 'go-')) && format('localhost:5000/{0}:1', matrix.image) || matrix.program == 'pools.js' && 'libraries' || contains(matrix.how, 'c-random') && 'c-random' || matrix.cpp && 'cpp-twister' || matrix.image }} ${{ matrix.program }} ${{ inputs.long || '2m' }} ${{ matrix.how }}

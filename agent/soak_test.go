@@ -35,7 +35,7 @@ func TestSoak(t *testing.T) {
 		t.Skip("needs programs in other containers")
 	}
 	g := &guard{libraries: map[string]library{}}
-	numbers := regexp.MustCompile(`process \d+|at [0-9a-f]+`)
+	numbers := regexp.MustCompile(`process \d+|at [0-9a-f]+|go-rand:\d+`)
 	seen, rounds, refused, looks, live, lost, held, amid := map[string]int{}, 0, 0, 0, 0, 0, 0, 0
 	var freeze, scan, repair, longest float64
 	type place struct {
@@ -72,6 +72,7 @@ func TestSoak(t *testing.T) {
 		start := time.Now()
 		var rust []running
 		var java []javaRing
+		var tables []target
 		g.hold(start.Add(hookBudget))
 		if g.report.State == "held" {
 			for pid := range g.busy {
@@ -111,6 +112,11 @@ func TestSoak(t *testing.T) {
 				fmt.Printf("SOAK %d generators of Rust's or Go's were not found\n", missing)
 				lost += missing
 			}
+			for _, target := range g.held {
+				if target.kind == kindTwister {
+					tables = append(tables, target)
+				}
+			}
 			g.repairHeld()
 			each(func(of place, now [2]uint64) { given[of] = now })
 		}
@@ -120,6 +126,7 @@ func TestSoak(t *testing.T) {
 		for _, r := range rust {
 			lost += r.lost()
 		}
+		lost += twistersLost(tables)
 		for _, r := range java {
 			lost += r.lost()
 		}
@@ -129,7 +136,12 @@ func TestSoak(t *testing.T) {
 		}
 		looks += r.Looks
 		freeze, scan, repair, longest = freeze+r.FreezeMs, scan+r.ScanMs, repair+r.RepairMs, max(longest, ms(start))
-		seen[numbers.ReplaceAllString(fmt.Sprint(r.State, " found ", r.Found, " repaired ", r.Repaired, " refusals ", r.Refusals, " warnings ", r.Warnings, " notes ", r.Notes, " ", r.Libraries), "~")]++
+		seen[numbers.ReplaceAllStringFunc(fmt.Sprint(r.State, " found ", r.Found, " repaired ", r.Repaired, " refusals ", r.Refusals, " warnings ", r.Warnings, " notes ", r.Notes, " ", r.Libraries), func(s string) string {
+			if strings.HasPrefix(s, "go-rand:") { // threads that have ended leave theirs behind
+				return "go-rand:~"
+			}
+			return "~"
+		})]++
 		time.Sleep(time.Duration(rand.IntN(40)) * time.Millisecond)
 	}
 	n := float64(rounds)

@@ -36,7 +36,6 @@ var goMore = []struct{ function, what string }{
 	{"math/rand.Read", "up to 7 bytes that math/rand.Read has left"},
 	{"math/rand/v2.NewPCG", "a generator that it made with rand.NewPCG"},
 	{"math/rand/v2.(*PCG).Uint64", "a generator that it made with rand.NewPCG"},
-	{"math/rand/v2.(*ChaCha8).Read", "up to 7 bytes that ChaCha8.Read has left"},
 	{"golang.org/x/exp/rand.NewSource", "golang.org/x/exp/rand"},
 	{"github.com/valyala/fastrand.Uint32", "github.com/valyala/fastrand"},
 	{"github.com/google/uuid.EnableRandPool", "the pool of github.com/google/uuid"},

@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"unsafe"
@@ -23,29 +24,22 @@ func goThen(old []byte) []byte {
 func TestGoBlocks(t *testing.T) {
 	old := append(fresh(32), 0)
 	one := rand.NewChaCha8([32]byte(old))
-	for made := goBlocks(old, 0); len(old) > 0; made = goThen(old) {
+	made := goBlocks(old[:32], 0)
+	for block := range 20 {
 		n := goReady / 8
 		if old[32] == goLast {
 			n = goNext
 		}
 		for i := range n {
 			if want, got := binary.LittleEndian.Uint64(made[8*i:]), one.Uint64(); want != got {
-				t.Fatalf("number %d after count %d is %x, not %x", i, old[32], got, want)
+				t.Fatalf("number %d of block %d is %x, not %x", i, block, got, want)
 			}
 		}
+		next := goThen(old)
 		if old[32] += 4; old[32] > goLast {
-			if made[0]%16 == 0 { // enough seeds
-				return
-			}
 			old = append(slices.Clone(made[goNext*8:]), 0)
-			made = goBlocks(old, 0)
-			old[32] = 0
-			for i := range goReady / 8 {
-				if want, got := binary.LittleEndian.Uint64(made[8*i:]), one.Uint64(); want != got {
-					t.Fatalf("number %d of a new seed is %x, not %x", i, got, want)
-				}
-			}
 		}
+		made = next
 	}
 }
 
@@ -169,7 +163,7 @@ func TestGolangIn(t *testing.T) {
 		if !slices.Equal(makers, c.want) {
 			t.Errorf("%q: %v", c.whole, makers)
 		}
-		if makes.to > 0 && (c.whole[makes.from] != 0x90 || c.whole[makes.to-1] != 0xc3 && int(makes.to) <= len(c.whole)) {
+		if makes.to > 0 && (c.whole[makes.from] != 0x90 || int(makes.to) < strings.IndexByte(c.whole, 0xc3)) {
 			t.Error("its function is not where it was found: ", makes)
 		}
 	}

@@ -3,6 +3,8 @@ has() { command -v "$1" >/dev/null; }
 quick() { sed "s/^/1.$1 /" >>/tmp/ticks; }
 if has c-random; then
   exec c-random ticks
+elif has cpp-twister; then
+  exec cpp-twister
 elif has java; then
   exec java -Xmx${HEAP:-200m} $JAVA -cp / Random ticks
 elif has go-random; then
