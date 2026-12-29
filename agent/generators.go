@@ -212,6 +212,10 @@ func (p *process) scan() ([]target, uint64, error) {
 		sure, more, wrong := p.pointedTo(stores)
 		others, wrongToo := p.rc4()
 		for _, t := range append(sure, others...) {
+			if t.kind == kindStore && t.bytes[0].to-t.bytes[0].from < storeSure {
+				p.making = "Bun's store of random bytes was almost used up"
+				continue
+			}
 			add(t)
 		}
 		read, err = read+more, errors.Join(wrong, wrongToo)

@@ -35,7 +35,7 @@ func bunLost(targets []target) (n int) {
 				n++
 			}
 		case kindRC4:
-			if same(t.at, t.old[260:]) {
+			if binary.LittleEndian.Uint32(t.old[260:]) > 0 && same(t.at, t.old[260:]) {
 				n++
 			}
 		}
@@ -108,7 +108,10 @@ func TestBun(t *testing.T) {
 		{"a store", store(160, false), true, kindStore, 160, 2048, false},
 		{"a store that counts first", store(160, true), true, kindStore, 168, 2056, false},
 		{"a store used up to within a word", store(1003, false), true, kindStore, 1003, 2048, false},
-		{"a store with hardly anything left", store(2038, false), true, kindStore, 2038, 2048, false},
+		{"a store with just enough left", store(1984, false), true, kindStore, 1984, 2048, false},
+		{"a store with hardly anything left", store(2038, false), true, "", 0, 0, true},
+		{"zeros with their length and an address behind", append(number(2040), append(make([]byte, 2040), number(region+64)...)...), true, "", 0, 0, false},
+		{"zeros with their length and a text behind", append(number(1024), append(make([]byte, 1024), bytes.Repeat([]byte("a text, "), 128)...)...), true, "", 0, 0, false},
 		{"a store that nobody has", store(160, false), false, "", 0, 0, false},
 		{"a store with nothing left", store(2048, false), true, "", 0, 0, false},
 		{"one that counts wrong", func() []byte { b := store(160, false); b[2048] = 168; return b }(), true, "", 0, 0, false},
@@ -139,6 +142,12 @@ func TestBun(t *testing.T) {
 			}
 			if bytes.Equal(mapped[start+c.from:start+c.to], before[start+c.from:start+c.to]) {
 				t.Error(c.what, "has what it had")
+			}
+			if c.kind == kindBoring { // a copy of the copy, in which nobody took any
+				again, _, err := p.scan()
+				if err != nil || len(again) != 1 || p.repair(again[0]) != nil || bytes.Equal(mapped[start+c.from:start+c.to], before[start+c.from:start+c.to]) {
+					t.Error(c.what, "has after two copies what it had")
+				}
 			}
 			copy(mapped[start+c.from:start+c.to], before[start+c.from:start+c.to])
 			if !bytes.Equal(mapped, before) {

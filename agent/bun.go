@@ -29,6 +29,7 @@ const (
 
 	aesWords  = 60 // of 4 bytes, for 256 bits
 	storeSize = 2048
+	storeSure = 64 // bytes that are left, from which on they show that they are random
 	rc4Most   = 1600000
 )
 
@@ -101,7 +102,8 @@ func (p *process) boringAt(w []uint64, i int, at uint64) (t target, ok, making b
 }
 
 // isStore is whether 2048 bytes are zero as far as they are given out, and random from
-// there on. A few that are left prove little.
+// there on. Fewer than storeSure prove little: a list of zeros with its length before
+// it and a word behind looks the same. So whoever has such a one must look again.
 func isStore(w []uint64, used uint64) bool {
 	for i, v := range w[:storeSize/8] {
 		switch from := uint64(i) * 8; {
@@ -113,13 +115,22 @@ func isStore(w []uint64, used uint64) bool {
 			return false
 		}
 	}
-	small := 0
-	for _, v := range w[(used+7)/8 : storeSize/8] {
-		if v>>48 == 0 {
+	left := w[(used+7)/8 : storeSize/8]
+	small, high := 0, 0
+	for _, v := range left {
+		if v>>48 == 0 { // as in addresses
 			small++
 		}
+		high += bits.OnesCount64(v & 0x8080808080808080)
 	}
-	return small <= 2 && (used%8 == 0 || w[used/8] != 0)
+	if used%8 != 0 && w[used/8] == 0 {
+		return false
+	}
+	if storeSize-used < storeSure {
+		return len(left) == 0 || small < len(left)
+	}
+	// Half of random bytes have their highest bit set, and none of a text.
+	return small <= 2 && high > len(left) && high < 7*len(left)
 }
 
 // storeAt are the stores that may have in this word how much of them is given out. What
@@ -229,7 +240,8 @@ func (p *process) freshBun(t target) ([]byte, error) {
 	if t.kind == kindRC4 {
 		return make([]byte, 4), nil // it may give nothing before it takes new randomness
 	}
-	fork := slices.Clone(t.old[n-8:])
-	fork[7] ^= 0x80
+	// Another than any that was here, for this may be the copy of a copy.
+	fork := fresh(8)
+	fork[7] |= 0x80
 	return fork, nil
 }
