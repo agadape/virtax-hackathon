@@ -179,7 +179,7 @@ A copy that does not run says why where its owner looks first, in `vx machine lo
 ```toml
 [[cluster.guest_services]]
 name = "forkaudit"
-image = "ghcr.io/agadape/forkaudit:1.1.1"
+image = "ghcr.io/agadape/forkaudit:1.2.0"
 command = ["/agent"]
 hooks = ["before-capture", "after-start-from-point", "after-wake"]
 ```
@@ -192,9 +192,9 @@ vx disk wait "$BOOT"
 M=$(vx machine create "$BOOT" --name app --service forkaudit --wait --json | jq -r .id)
 ```
 
-The image is for x86-64, and nothing is in it but the agent. It was built from the tag [`v1.1.1`](https://github.com/agadape/virtax-hackathon/tree/v1.1.1) by [this run](https://github.com/agadape/virtax-hackathon/actions/runs/52412911943), and a number is never given twice. It was [added in this way](https://github.com/agadape/virtax-hackathon/actions/runs/52413343422) to a cluster that had none, and the whole proof ran with it there, and so did the cases with Java. **It is older than the code here.** It does not repair the generators of Go, C++, Ruby, PHP and numpy yet, and warns of them. It refuses every Bun. For those, build the agent yourself, as below, or use `setup.sh`, which does.
+The image is for x86-64, and nothing is in it but the agent. It was built from the tag [`v1.2.0`](https://github.com/agadape/virtax-hackathon/tree/v1.2.0) by [this run](https://github.com/agadape/virtax-hackathon/actions/runs/52565765960), and a number is never given twice. It was [added in this way](https://github.com/agadape/virtax-hackathon/actions/runs/52566433483) to a cluster that had none, and the whole proof ran with it there, and so did the cases with Java, Go, C++, Ruby, PHP, numpy and Bun.
 
-**Do not use the older images.** 1.1.0 may take a Java `SHA1PRNG` for idle that a thread is in, and the program then fails with a `NullPointerException`. That happened to the test program with Java 8 in 9 of 36 runs of two minutes. With 1.1.1 all 27 such runs went well. 1.0.0 knows neither Rust's generators nor Java's.
+**Do not use the older images.** 1.1.0 may take a Java `SHA1PRNG` for idle that a thread is in, and the program then fails with a `NullPointerException`. That happened to the test program with Java 8 in 9 of 36 runs of two minutes. Since 1.1.1 all such runs went well. 1.1.1 does not repair the generators of Go, C++, Ruby, PHP and numpy, of which it warns, and refuses every Bun. 1.0.0 knows neither Rust's generators nor Java's.
 
 To build it yourself instead, for a registry that your workers can reach:
 
