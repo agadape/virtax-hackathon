@@ -9,7 +9,7 @@ import { redis } from "./redis.js";
 
 // A runtime, a database, a web server, an application with logins, and one whose
 // generators the agent does not know: copies of that must not run.
-const images = ["node:26-alpine", "postgres:18-alpine", "nginx:alpine", "directus/directus:11", "oven/bun:1-alpine"];
+const images = ["node:26-alpine", "postgres:18-alpine", "nginx:alpine", "directus/directus:11", "oven/bun:1.4.5-alpine"];
 const began = Date.now(), wrong = [], stopped = [];
 const client = await connect();
 const copied = (found) => Object.values(found.values).filter(({ verdict }) => verdict === "copied").length;
