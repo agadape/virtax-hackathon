@@ -8,9 +8,9 @@ import { table } from "./table.js";
 
 const usage = `usage: forkaudit check <image>... [--ask <command>] [--command <command>] [--env NAME=value]... [--json]
          finds the random values that copies of a machine have in common, with and
-         without the agent. A plain node, python, golang or bun image is given a
-         program that uses every generator it has, and some programs that many people
-         run are known, such as redis; for any other say what to ask it.
+         without the agent. A plain node, python, golang, ruby, php or bun image is
+         given a program that uses every generator it has, and some programs that many
+         people run are known, such as redis; for any other say what to ask it.
        forkaudit report <machine>...
          tells what the agent in each machine found and did, and ends with 1 if
          one of them is a copy that must not run`;
