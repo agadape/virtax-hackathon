@@ -218,7 +218,7 @@ func (g *guard) look(deadline time.Time) (wait time.Duration) {
 			}
 		}
 		use := p.inUse(targets)
-		if len(targets)+len(p.keys)+len(p.unnamed)+len(p.mixers)+len(p.golang) > 0 || p.java != nil {
+		if len(targets)+len(p.keys)+len(p.unnamed)+len(p.mixers)+len(p.golang) > 0 || p.java != nil || p.bun {
 			g.busy[pid] = p.nature
 		}
 		if use == "" && p.chacha {

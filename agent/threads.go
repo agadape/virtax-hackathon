@@ -119,7 +119,7 @@ func (p *process) stands(t thread) (stack, places []uint64) {
 // that another moment is better, or sets p.making when nothing else will do. And
 // it marks the caches of Node's that a thread may be using.
 func (p *process) inUse(found []target) string {
-	if len(found)+len(p.keys)+len(p.unnamed)+len(p.mixers)+len(p.golang) == 0 && p.java == nil {
+	if len(found)+len(p.keys)+len(p.unnamed)+len(p.mixers)+len(p.golang) == 0 && p.java == nil && !p.bun {
 		return ""
 	}
 	threads, sure := p.threads()
@@ -144,6 +144,9 @@ func (p *process) uses(threads []thread, found []target) (use string) {
 	pages := map[span]bool{}
 	var stacks [][]uint64
 	for _, thread := range threads {
+		if p.bun && thread.computing {
+			p.making = "Bun was at work, maybe on a key,"
+		}
 		stack, places := p.stands(thread)
 		stacks = append(stacks, stack)
 		for _, w := range append(stack, thread.pc) {

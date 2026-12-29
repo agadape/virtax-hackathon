@@ -305,7 +305,6 @@ var makersNamed = []struct {
 	file *regexp.Regexp
 	maker
 }{
-	{regexp.MustCompile(`/bun$`), maker{"Bun", secret}},
 	{regexp.MustCompile(`/deno$`), maker{"Deno", secret}},
 	{regexp.MustCompile(`/libgcrypt[.-]`), maker{"libgcrypt", secret}},
 	{gnuTLS, maker{"GnuTLS", secret}},
@@ -365,6 +364,7 @@ type library struct {
 	unnamed   bool            // it has an OpenSSL in it, and does not name what makes keys
 	static    bool            // it brings all its code
 	rust      bool
+	bun       string // the version of a Bun that the agent knows
 	twister   bool   // it has the numbers of a Mersenne Twister in it
 	golang    span   // in Go's: the function that makes the next numbers of its generators
 	mixers    []span // in Rust's: the functions that are ChaCha, or like it
@@ -419,6 +419,19 @@ func (g *guard) makers(p *process) (all []maker) {
 		if starting.MatchString(file) && p.zero(in(found.zeros)) || gnuTLS.MatchString(file) && p.empty(in(found.variables), p.code[i]) {
 			all = all[:from] // it has not begun, and so keeps nothing
 			continue
+		}
+		switch {
+		case bun.MatchString(file) && found.bun != "": // its BoringSSL is known too
+			p.bun = true
+			all = append(all, maker{"Bun " + found.bun, repaired}, maker{"Bun's Math.random", playful})
+			for _, m := range found.makers {
+				if m.name != "BoringSSL" {
+					all = append(all, m)
+				}
+			}
+			continue
+		case bun.MatchString(file):
+			all = append(all, maker{"Bun", secret})
 		}
 		all = append(all, found.makers...)
 		if java.MatchString(file) && p.java == nil {
@@ -505,6 +518,9 @@ func readLibrary(path string, size int64) (l library, err error) {
 		names = append(names, k.named)
 	}
 	l.functions, l.variables, l.zeros, l.code, l.static = exported(whole, names...)
+	if slices.ContainsFunc(l.makers, func(m maker) bool { return m.name == "BoringSSL" }) {
+		l.bun = bunIn(whole)
+	}
 	golang, makes := golangIn(whole)
 	l.makers = append(l.makers, golang...)
 	for _, c := range l.code {

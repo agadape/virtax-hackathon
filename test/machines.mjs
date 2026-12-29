@@ -53,6 +53,7 @@ const cases = [
   ...["php:8.2-cli", "php:8.5-cli-alpine"].map((image) => ({ name: image.replace(":", ""), image: from(image), command: keep('php -r "$SRC"'), env: { SRC: source("random.php") }, states: ["partial"] })),
   { name: "numpy", image: `${process.env.IP}:5000/python-numpy:1`, command: keep('python -c "$SRC"'), env: { SRC: source("random_numpy.py") } },
   { name: "ruby keep", image: from("ruby:3.4-alpine"), command: keep('ruby -e "$SRC"'), env: { SRC: source("random.rb") }, config: { keep: ["mersenne-twister"] }, kept: ["rand", "own", "bytes", "shuffle"] },
+  ...[["1.5.0-alpine", {}], ["1.5.0-debian", { KEYS: "1" }], ["1.5.0-slim", { ALONE: "1", KEYS: "1" }]].map(([tag, env]) => ({ name: `bun ${tag}`, image: `docker.io/oven/bun:${tag}`, command: keep('bun -e "$SRC"'), env: { SRC: source("bun.js"), ...env }, states: ["partial"], kept: ["Math.random"] })),
   { name: "python3.15", ...python("python:3.15-slim") },
   { name: "python3.14", ...python("python:3.14-alpine") },
   { name: "python3.14 late", ...python("python:3.14-alpine", LATE) },

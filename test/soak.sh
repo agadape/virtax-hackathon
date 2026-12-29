@@ -5,7 +5,7 @@
 # With FINDS=kind the agent must have found and repaired such a generator.
 set -u
 image=$1 program=$2 long=$3; shift 3
-case $program in *.js) run='node -e "$SRC"' ;; *.py) run='python -c "$SRC"' ;; *.rb) run='ruby -e "$SRC"' ;; *.php) run='php -r "$SRC"' ;; *.sh) run='sh -c "$SRC"' ;; esac
+case $program in bun.js) run='bun -e "$SRC"' ;; *.js) run='node -e "$SRC"' ;; *.py) run='python -c "$SRC"' ;; *.rb) run='ruby -e "$SRC"' ;; *.php) run='php -r "$SRC"' ;; *.sh) run='sh -c "$SRC"' ;; esac
 more=(); for v in "$@"; do more+=(-e "$v"); done
 docker rm -f app >/dev/null 2>&1
 for try in 1 2 3 4; do # the registry sometimes hangs up

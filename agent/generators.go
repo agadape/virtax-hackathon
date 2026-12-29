@@ -60,6 +60,7 @@ func (p *process) scan() ([]target, uint64, error) {
 	known := map[uint64]bool{}
 	pages := map[uint64]bool{} // where V8 may have one, and whether a context of JavaScript's is there
 	module := false
+	var stores []target // that Bun may have
 	add := func(t target) {
 		mu.Lock()
 		if !known[t.at] {
@@ -81,7 +82,7 @@ func (p *process) scan() ([]target, uint64, error) {
 		if p.rust || len(p.golang) > 0 {
 			more = 2 * rustNear // what is before a word may be in the block before this one
 		}
-		if p.twister || len(p.golang) > 0 {
+		if p.twister || len(p.golang) > 0 || p.bun {
 			more = 640
 		}
 		for i, v := range b.words[:min(b.fresh+more, len(b.words))] {
@@ -107,6 +108,23 @@ func (p *process) scan() ([]target, uint64, error) {
 				} else if making {
 					mu.Lock()
 					p.refilling = true
+					mu.Unlock()
+				}
+			}
+			if p.bun && (uint32(v) == 13 || uint32(v) == 14) {
+				t, ok, making := p.boringAt(b.words, i, b.at+uint64(i)*8)
+				if ok {
+					add(t)
+				} else if making {
+					mu.Lock()
+					p.making = "Bun's BoringSSL was taking a new key"
+					mu.Unlock()
+				}
+			}
+			if p.bun && v > 0 && v < storeSize {
+				if s := p.storeAt(b.words, i, b.at+uint64(i)*8); len(s) > 0 {
+					mu.Lock()
+					stores = append(stores, s...)
 					mu.Unlock()
 				}
 			}
@@ -190,6 +208,14 @@ func (p *process) scan() ([]target, uint64, error) {
 			}
 		}
 	})
+	if err == nil && p.bun {
+		sure, more, wrong := p.pointedTo(stores)
+		others, wrongToo := p.rc4()
+		for _, t := range append(sure, others...) {
+			add(t)
+		}
+		read, err = read+more, errors.Join(wrong, wrongToo)
+	}
 	if err != nil || len(caches)+len(arrays) == 0 && !module && !p.node {
 		return found, read, err
 	}
@@ -442,6 +468,12 @@ func (p *process) repair(t target) error {
 		return write(t.at, b)
 	case kindGo:
 		b, err := p.freshGo(t)
+		if err != nil {
+			return err
+		}
+		return write(t.at, b)
+	case kindBoring, kindStore, kindRC4:
+		b, err := p.freshBun(t)
 		if err != nil {
 			return err
 		}

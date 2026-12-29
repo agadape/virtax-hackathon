@@ -43,6 +43,7 @@ type nature struct {
 	golang  spans // code: the functions that make the next numbers of Go's generators
 	numpy   spans // code: the files of numpy's that have one of its newer generators each
 	pcg     spans // code: and those of them that are PCG64
+	bun     bool  // it runs a Bun that the agent knows
 	java    *hotspot
 }
 
