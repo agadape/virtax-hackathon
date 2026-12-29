@@ -23,7 +23,7 @@ This is not a bug in virtax. It tells the kernel of each copy that it was copied
 
 ## Prove it
 
-**On GitHub, without a server.** Fork this repository, open Actions and allow workflows there, choose `prove` and press "Run workflow". It turns a fresh runner into a virtax cluster of one, does the above, and then compares what copies of five programs give, with virtax alone and with forkaudit. It took 5 to 13 minutes each time, and ends with `PROVEN` or with what was not. [This is what it looks like](https://github.com/agadape/virtax-hackathon/actions/runs/52545359937).
+**On GitHub, without a server.** Fork this repository, open Actions and allow workflows there, choose `prove` and press "Run workflow". It turns a fresh runner into a virtax cluster of one, does the above, and then compares what copies of five programs give, with virtax alone and with forkaudit. It took 5 to 13 minutes each time, and ends with `PROVEN` or with what was not. [This is what it looks like](https://github.com/agadape/virtax-hackathon/actions/runs/52560081407).
 
 **On a computer of your own**, with Ubuntu 26.04, KVM, 8 GB of memory, 32 GB free on the disk and a user with `sudo` without a password, that you can throw away afterwards, for it installs virtax and changes the network settings. Ubuntu 24.04 does as well, with a kernel of 6.17 or later, such as that of `linux-generic-hwe-24.04`, and Node 22 or later. So does a machine of [boxd](https://boxd.sh) as it comes. The script looks for all of that before it installs anything:
 
@@ -44,7 +44,7 @@ If you have a cluster with forkaudit in it already, set `VIRTAX_API` and `VIRTAX
 
 ## What copies of 21 programs have in common
 
-`forkaudit check` starts a machine, copies it three times, starts another afresh, and asks each of them for new values. A value is copied when it was made after the snapshot and still came out in more than one machine. These are the images as they are published, some with a small configuration (all of it is in [popular.js](cli/popular.js)), in [this run](https://github.com/agadape/virtax-hackathon/actions/runs/52545347610):
+`forkaudit check` starts a machine, copies it three times, starts another afresh, and asks each of them for new values. A value is copied when it was made after the snapshot and still came out in more than one machine. These are the images as they are published, some with a small configuration (all of it is in [popular.js](cli/popular.js)), in [this run](https://github.com/agadape/virtax-hackathon/actions/runs/52560074830):
 
 | Program | What was asked for | virtax alone | with forkaudit | The agent's report |
 |---|---|---|---|---|
@@ -69,7 +69,7 @@ Not all of these are secrets. nginx's request id and the results of `RAND()` and
 
 **"Its own" is said only of the value that was asked for.** 7 of the 21 programs are `protected`: all that the agent found in them was repaired. 13 are `partial`: they run, but something else in them takes randomness, and copies may still have that in common. The agent names it, and with `strict` such a copy does not run. MongoDB is `refused`. [More on the three states](#when-it-does-not-know).
 
-Languages and libraries, in [this run](https://github.com/agadape/virtax-hackathon/actions/runs/52545338956):
+Languages and libraries, in [this run](https://github.com/agadape/virtax-hackathon/actions/runs/52560067295):
 
 | | virtax alone | with forkaudit |
 |---|---|---|
@@ -90,8 +90,10 @@ Languages and libraries, in [this run](https://github.com/agadape/virtax-hackath
 | Java 8, 11, 17, 21, 25: `SecureRandom` as `SHA1PRNG`, and as `DRBG` since 11 | **copied** | its own |
 | Java: `new SecureRandom()`, `UUID.randomUUID()` | its own | its own |
 | Java: `Random`, `Math.random()`, `ThreadLocalRandom` | **copied** | **copied**, with a warning |
-| Bun: `randomUUID`, `randomInt`, `getRandomValues`, `Math.random` | **copied** | does not run |
-| Bun: `randomBytes`, new EC keys | **copied** on AMD, its own on Intel | does not run |
+| Bun 1.5.0: `randomUUID`, `randomInt`, `getRandomValues` | **copied** | its own |
+| Bun 1.5.0: `randomBytes`, new EC keys | **copied** on AMD, its own on Intel | its own |
+| Bun 1.5.0: `Math.random` | **copied** | **copied**, with a warning |
+| Bun 1.4.5: `randomUUID`, `randomInt`, `getRandomValues`, `Math.random` | **copied** | does not run |
 
 ## How it works
 
@@ -131,6 +133,9 @@ Two things would make such a service simpler, and safer. One is a hook after the
 | `Math.random` in V8, one for each context, and what seeds new contexts | the 64 numbers kept ready must follow from the state by xorshift128+ | fresh state, and new numbers |
 | Node's caches for `randomUUID` and `randomInt` | the variables of Node's crypto module, by name | "all used", so that Node fills them again. Where a thread may have the variable in hand, new bytes instead |
 | The same in nanoid, uuid, uid, ws, undici and socket.io | the variables of the library, by name, also in a bundle | "all used" |
+| Bun 1.5.0: BoringSSL, one for each thread | the 60 words of its AES key must follow from the first 8, and two pointers into Bun's own code | another number for the fork it remembers. BoringSSL takes that for a fork, and reseeds |
+| Bun 1.5.0: the 2048 bytes it keeps ready for UUIDs and small requests | the count behind them says how many are given out: those must be zero, and the rest random | new bytes |
+| Bun 1.5.0: WebKit's RC4 | 256 bytes that are all different, and how much it may still give | "may give nothing more", so that it takes new randomness |
 | Python's `random` and each `Random()` | the type's name, and the shape of the state | a fresh Mersenne Twister |
 | The Mersenne Twisters of C++, Ruby, PHP and numpy | [31 bits that must be right](#one-number-that-tells-on-the-rest), and a position or a pointer that fits | a fresh table, in which those bits are right too |
 | Go's `math/rand`, one for each thread of Go's, and `rand.NewChaCha8` | the 256 bytes kept ready must follow from the seed and the count by Go's own form of ChaCha8 | a fresh seed, and new bytes made with it |
@@ -161,7 +166,7 @@ The agent looks at every file of code that the application has loaded. A copy is
 
 - `protected`: everything that was found was repaired.
 - `partial`: there is something in it that takes randomness, and the agent does not know what it keeps. The copy runs, and the report names the file. With `strict` it does not run.
-- `refused`: there is a generator for keys and tokens that the agent does not know, such as Bun, Deno, BoringSSL, OpenSSL 1.1, a version of Node it was never tried on, or a Java it cannot read; or a repair failed, or the agent was not there when the machine was copied. The application stays frozen in that copy. The source goes on.
+- `refused`: there is a generator for keys and tokens that the agent does not know, such as Deno, OpenSSL 1.1, another BoringSSL than Bun's, a version of Node or Bun it was never tried on, or a Java it cannot read; or a repair failed, or the agent was not there when the machine was copied. The application stays frozen in that copy. The source goes on.
 
 **Do not take the snapshot while the program is still starting.** Copies made right after the machine began may be refused: the agent was not there yet, or Java had not set itself up. In [88 snapshots of four programs](https://github.com/agadape/virtax-hackathon/actions/runs/52090642799), 0 to 8 seconds after the start, Redis was refused only at 0 seconds, Tomcat up to 0.1 seconds, and Node and PostgreSQL never. The source goes on, and its next snapshot is looked at anew.
 
@@ -187,7 +192,7 @@ vx disk wait "$BOOT"
 M=$(vx machine create "$BOOT" --name app --service forkaudit --wait --json | jq -r .id)
 ```
 
-The image is for x86-64, and nothing is in it but the agent. It was built from the tag [`v1.1.1`](https://github.com/agadape/virtax-hackathon/tree/v1.1.1) by [this run](https://github.com/agadape/virtax-hackathon/actions/runs/52412911943), and a number is never given twice. It was [added in this way](https://github.com/agadape/virtax-hackathon/actions/runs/52413343422) to a cluster that had none, and the whole proof ran with it there, and so did the cases with Java. **It is older than the code here.** It does not repair the generators of Go, C++, Ruby, PHP and numpy yet, and warns of them. For those, build the agent yourself, as below, or use `setup.sh`, which does.
+The image is for x86-64, and nothing is in it but the agent. It was built from the tag [`v1.1.1`](https://github.com/agadape/virtax-hackathon/tree/v1.1.1) by [this run](https://github.com/agadape/virtax-hackathon/actions/runs/52412911943), and a number is never given twice. It was [added in this way](https://github.com/agadape/virtax-hackathon/actions/runs/52413343422) to a cluster that had none, and the whole proof ran with it there, and so did the cases with Java. **It is older than the code here.** It does not repair the generators of Go, C++, Ruby, PHP and numpy yet, and warns of them. It refuses every Bun. For those, build the agent yourself, as below, or use `setup.sh`, which does.
 
 **Do not use the older images.** 1.1.0 may take a Java `SHA1PRNG` for idle that a thread is in, and the program then fails with a `NullPointerException`. That happened to the test program with Java 8 in 9 of 36 runs of two minutes. With 1.1.1 all 27 such runs went well. 1.0.0 knows neither Rust's generators nor Java's.
 
@@ -234,29 +239,29 @@ The service takes three settings, as in `--config 'forkaudit={"strict":true}'`. 
 
 ## How it was tested
 
-All but the last line ran on GitHub's free runners, with virtax 0.1.25 on nested KVM, at commit `3be5380`. The last ran on two machines of boxd, of 8 and 2 processors, with virtax 0.1.23, the image 1.1.0, and a small store of our own as the storage that virtax wants both to share.
+All but the last line ran on GitHub's free runners, with virtax 0.1.25 on nested KVM, at commit `0b22a02`. The last ran on two machines of boxd, of 8 and 2 processors, with virtax 0.1.23, the image 1.1.0, and a small store of our own as the storage that virtax wants both to share.
 
 | | What it does | Result |
 |---|---|---|
-| [`machines`](https://github.com/agadape/virtax-hackathon/actions/runs/52545330093) | 59 cases on real machines, each with a source and three copies: Node 20 to 26, Python 3.9 to 3.15 and numpy, Go, C++, Ruby, PHP, Rust, Java 8 to 25, threads and child processes that come and go, five threads that do nothing but call `randomBytes`, PostgreSQL and MySQL while they write to the disk without a rest, 4 GiB of memory, RSA keys being made, and what must be refused | 59 of 59 as expected. In 51 cases with the agent none of 4,319,103 values was copied. In the three with Java only `Math.random()` was, of which the agent warned. In two more it was told to leave the generators of Python and of Ruby as they were, and did. In the three cases without it 27,622 of 40,624 were |
-| [`soak`](https://github.com/agadape/virtax-hackathon/actions/runs/52545408413) | holds, reads, repairs and lets go a running program in a container, thousands of times. Many of the programs never pause: they make values, keys or writes to the disk all the time. The program must not crash, its data must stay whole, and no value may come twice | 95 of 95 jobs, 157,953 rounds with 67 million values, no repair lost |
-| [`check`](https://github.com/agadape/virtax-hackathon/actions/runs/52545338956), [`census`](https://github.com/agadape/virtax-hackathon/actions/runs/52545347610) | the two tables above | 21 of 21 jobs |
-| [`prove`](https://github.com/agadape/virtax-hackathon/actions/runs/52545359937) | all of it from nothing, as above | proven, as in the 15 runs before it, one of them [with 8 GB of the runner's memory taken away](https://github.com/agadape/virtax-hackathon/actions/runs/52336837278) |
-| [`setup`](https://github.com/agadape/virtax-hackathon/actions/runs/52545376960) | `setup.sh` on computers that lack something: KVM, memory, disk, `sudo`, SSH, a new enough Node or kernel, an x86-64 processor, a free port | refused with the reason in all 11 cases, and it worked once the computer had it all |
+| [`machines`](https://github.com/agadape/virtax-hackathon/actions/runs/52560061388) | 62 cases on real machines, each with a source and three copies: Node 20 to 26, Python 3.9 to 3.15 and numpy, Bun, Go, C++, Ruby, PHP, Rust, Java 8 to 25, threads and child processes that come and go, five threads that do nothing but call `randomBytes`, PostgreSQL and MySQL while they write to the disk without a rest, 4 GiB of memory, RSA keys being made, and what must be refused | 62 of 62 as expected. In 51 cases with the agent none of 4,163,216 values was copied. In the three with Java and the three with Bun only `Math.random()` was, of which the agent warned. In two more it was told to leave the generators of Python and of Ruby as they were, and did. In the three cases without it 29,730 of 47,027 were |
+| [`soak`](https://github.com/agadape/virtax-hackathon/actions/runs/52560095091) | holds, reads, repairs and lets go a running program in a container, thousands of times. Many of the programs never pause: they make values, keys or writes to the disk all the time. The program must not crash, its data must stay whole, and no value may come twice | 101 of 101 jobs, 164,177 rounds with 69 million values, no repair lost, no copy refused |
+| [`check`](https://github.com/agadape/virtax-hackathon/actions/runs/52560067295), [`census`](https://github.com/agadape/virtax-hackathon/actions/runs/52560074830) | the two tables above | 21 of 21 jobs |
+| [`prove`](https://github.com/agadape/virtax-hackathon/actions/runs/52560081407) | all of it from nothing, as above | proven, as in 17 of the 18 runs before it. In the other the agent already knew the Bun that the script had for one it must refuse. One of the 18 was [with 8 GB of the runner's memory taken away](https://github.com/agadape/virtax-hackathon/actions/runs/52336837278) |
+| [`setup`](https://github.com/agadape/virtax-hackathon/actions/runs/52560088138) | `setup.sh` on computers that lack something: KVM, memory, disk, `sudo`, SSH, a new enough Node or kernel, an x86-64 processor, a free port | refused with the reason in all 11 cases, and it worked once the computer had it all |
 | [`two-servers`](test/two-servers/result.txt) | copies on another server than the snapshot was taken on, for Redis, Node, Tomcat, PostgreSQL and MySQL. Then again after the source moved to the other server while it ran, and after it slept and woke on the first | no value copied with the agent, all copied that were expected to be without it |
 
-One good run says little about what is rare, so the same things are done many times. That found most of what was wrong with the agent: a write into the memory of a thread that had just ended, a `Math.random` seed that one time in 32,768 was taken for something else, functions that make keys in Node 20, 22 and 24 which the agent did not see, the generator of Java's that was taken for idle while a thread was in it, and a table of Go's that was taken to begin one number too early, after which the program crashed.
+One good run says little about what is rare, so the same things are done many times. That found most of what was wrong with the agent: a write into the memory of a thread that had just ended, a `Math.random` seed that one time in 32,768 was taken for something else, functions that make keys in Node 20, 22 and 24 which the agent did not see, the generator of Java's that was taken for idle while a thread was in it, a table of Go's that was taken to begin one number too early, and something in Bun that looked like its store of bytes. After each of the last two the program crashed. And two times in 1,888 the agent missed one of Ruby's tables and said nothing, most likely because Ruby was making it anew just then.
 
 ### What it costs
 
-In the 56 of those cases that have the agent:
+In the 59 of those cases that have the agent:
 
 | | Median | Longest |
 |---|---|---|
-| to freeze the application | 3 ms | 26 ms, for a PostgreSQL that writes to its disk without a rest |
-| to look through its memory | 59 ms | 2.9 s, with 4 GiB in use |
-| in a copy, to wait for the kernel | 2 ms | 32 ms |
-| in a copy, to repair | 22 ms | 483 ms |
+| to freeze the application | 3 ms | 1.5 s, once, for a PostgreSQL that writes to its disk without a rest: a process that waits for the disk cannot be stopped before it has its answer. In the two runs before it the longest was 26 ms |
+| to look through its memory | 65 ms | 2.3 s, with 4 GiB in use |
+| in a copy, to wait for the kernel | 2 ms | 19 ms |
+| in a copy, to repair | 25 ms | 389 ms |
 
 After that the agent only looks once a second which files the application has loaded. Directus answered a login in 677 ms with the agent and in 672 ms without (medians of 1,916 logins after a snapshot, on [eight runners](https://github.com/agadape/virtax-hackathon/actions/runs/51604073937), on 24 December, with the agent as it was just before 1.0.0). The first logins in the source after a snapshot took 715 ms and 669 ms.
 
@@ -279,9 +284,10 @@ So the source stands still for nearly twice as long. It could be spared that if 
 - **It cannot see a generator that a program wrote for itself**, seeded with the time, for instance. It looks like any other arithmetic. The agent warns of code that asks the kernel for random bytes by a name it can read, or that has the numbers of a Mersenne Twister in it.
 - **Some of that it does not see either, and then says nothing.** I tried three such programs. One makes its tokens from the 16 random bytes that the kernel gives every program at its start (`AT_RANDOM`). One is linked dynamically, and asks the kernel with a system call of its own instead of the C library's function. The third is a shell script with Bash's `$RANDOM`. Copies of each had the same values, and the agent was silent. `forkaudit check` compares what copies really give, so it does not depend on what the agent knows: [it marked the first](https://github.com/agadape/virtax-hackathon/actions/runs/52331936600) and [the third](https://github.com/agadape/virtax-hackathon/actions/runs/52332037812) as copied, and ended with 1. Run it on your own program before you rely on `protected`.
 - **An OpenSSL that does not name its functions**, as in Python's `cryptography` package: the agent waits as long as it can for a moment when no thread is in it. If there is none, it only warns, for it cannot tell a key from other work.
+- **It cannot tell when Bun makes a key.** Bun does not name its functions, so the agent waits for a moment when no thread of it computes. A Bun that never rests is refused.
 - **It was only run on x86-64.** The code has the numbers for arm64, but was never tried there. Finding the state of Redis, nginx, PostgreSQL and musl reads x86-64 instructions, and only on x86-64 does the agent see that the snapshot is taken.
 - **It leaves the kernel's `boot_id` as it is**, which is the same in every copy.
-- **It depends on how programs lay out their memory.** That is why it has a list of the versions it knows, and refuses a newer Node until someone has tried it.
+- **It depends on how programs lay out their memory.** That is why it has a list of the versions it knows, and refuses a newer Node or Bun until someone has tried it. Of Bun it knows only 1.5.0.
 
 ### What it leaves, and why
 
@@ -299,7 +305,8 @@ A repair writes into a running program, so a generator has to prove itself first
 | Erlang: `rand` | the state is a value like any other, and is copied at each use | warns |
 | C++ compiled with Clang's own library | it makes its numbers one at a time, so there is never a table that is made as a whole | warns, if the program has the numbers of a Mersenne Twister in it |
 | C++: a Mersenne Twister that was seeded with a `std::seed_seq` and has given no number yet | its table does not follow from one seed | says nothing. Once it gave a number it is found |
-| Bun | BoringSSL, a store of bytes for UUIDs, and `Math.random`, all in one file without the names of its variables, and moved about with each release. One that is overlooked is a key that two copies share | refuses |
+| Bun: `Math.random` | 16 bytes of state, and beside them only the seed it began with, which nothing follows from any more once it gave many numbers | warns |
+| Bun before 1.5.0 | what it gave out of its store stayed there, so nothing in memory proves which bytes are the store | refuses |
 | Deno, MongoDB, BoringSSL, OpenSSL 1.1 | generators for keys, each with a layout of its own that I did not work out | refuses |
 
 A few bytes can be left in a generator that is repaired: `Read` of Go's `math/rand` and of its `ChaCha8` keeps up to 7 that it has not given out yet. For `math/rand` the agent warns, and for `ChaCha8` it does not.
