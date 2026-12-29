@@ -230,6 +230,9 @@ func (g *guard) look(deadline time.Time) (wait time.Duration) {
 		if len(p.twisted) > 0 && count(targets)[kindTwister] == 0 {
 			g.warn("process %d (%s): the agent did not find the Mersenne Twister of %s, if there is one yet", pid, filepath.Base(p.exe), strings.Join(p.twisted, ", "))
 		}
+		if n := count(targets); n[kindStore] > n[kindBoring] && p.making == "" { // each was filled from one
+			p.making = "the agent found fewer generators of Bun's BoringSSL than there must be"
+		}
 		if p.otherNumpy {
 			g.warn("process %d (%s): numpy's Philox or SFC64 is not repaired", pid, filepath.Base(p.exe))
 		}
