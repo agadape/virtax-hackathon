@@ -35,6 +35,7 @@ func TestSoak(t *testing.T) {
 		t.Skip("needs programs in other containers")
 	}
 	g := &guard{libraries: map[string]library{}}
+	g.learnMakers() // as the agent does before anyone takes a snapshot
 	numbers := regexp.MustCompile(`process \d+|at [0-9a-f]+|go-rand:\d+`)
 	seen, rounds, refused, looks, live, lost, held, amid := map[string]int{}, 0, 0, 0, 0, 0, 0, 0
 	var freeze, scan, repair, longest float64

@@ -122,9 +122,9 @@ func (p *process) scan() ([]target, uint64, error) {
 				}
 			}
 			if p.bun && v > 0 && v < storeSize {
-				if s := p.storeAt(b.words, i, b.at+uint64(i)*8); len(s) > 0 {
+				if t, ok := p.storeAt(b.words, i, b.at+uint64(i)*8); ok {
 					mu.Lock()
-					stores = append(stores, s...)
+					stores = append(stores, t)
 					mu.Unlock()
 				}
 			}

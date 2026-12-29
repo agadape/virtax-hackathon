@@ -102,8 +102,8 @@ func (p *process) boringAt(w []uint64, i int, at uint64) (t target, ok, making b
 }
 
 // isStore is whether 2048 bytes are zero as far as they are given out, and random from
-// there on. Fewer than storeSure prove little: a list of zeros with its length before
-// it and a word behind looks the same. So whoever has such a one must look again.
+// there on. Fewer than storeSure prove little: a list that has hardly anything in it,
+// with a count behind, looks the same. So whoever has such a one must look again.
 func isStore(w []uint64, used uint64) bool {
 	for i, v := range w[:storeSize/8] {
 		switch from := uint64(i) * 8; {
@@ -133,19 +133,17 @@ func isStore(w []uint64, used uint64) bool {
 	return small <= 2 && high > len(left) && high < 7*len(left)
 }
 
-// storeAt are the stores that may have in this word how much of them is given out. What
+// storeAt is the store that has in the word behind it how much of it is given out. What
 // Bun has of one is where it begins, so somewhere must be a word that says that.
-func (p *process) storeAt(w []uint64, i int, at uint64) (found []target) {
-	for _, from := range []int{i + 1, i - storeSize/8} {
-		if from < 0 || from+storeSize/8 > len(w) || !isStore(w[from:], w[i]) {
-			continue
-		}
-		begins := at + uint64(from-i)*8
-		left := span{begins + w[i], begins + storeSize}
-		found = append(found, target{kind: kindStore, pid: p.pid, at: left.from, of: min(at, begins), state: at,
-			old: append(bytesOf(w[i:i+1]), bytesOf(w[from : from+storeSize/8])[w[i]:]...), bytes: []span{left}})
+func (p *process) storeAt(w []uint64, i int, at uint64) (t target, ok bool) {
+	from := i - storeSize/8
+	if from < 0 || !isStore(w[from:], w[i]) {
+		return
 	}
-	return
+	begins := at - storeSize
+	left := span{begins + w[i], at}
+	return target{kind: kindStore, pid: p.pid, at: left.from, of: begins, state: at,
+		old: append(bytesOf(w[i:i+1]), bytesOf(w[from:i])[w[i]:]...), bytes: []span{left}}, true
 }
 
 // pointedTo are those of the stores that some word points to.
