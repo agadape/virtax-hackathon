@@ -7,7 +7,8 @@ ssh-keygen -q -t ed25519 -N "" -f /root/.ssh/id_ed25519
 cp /root/.ssh/id_ed25519.pub /root/.ssh/authorized_keys
 sed -i 's/^root:[!*]*:/root:x:/' /etc/shadow # one that is locked cannot log in
 # Else it shuts out whoever asks for its keys again and again and never logs in.
-$(command -v sshd) -D -e -o PerSourcePenalties=no 2>/tmp/sshd &
+# Alpine has another by the name of sshd.pam.
+$(command -v sshd.pam || command -v sshd) -De -o PerSourcePenalties=no 2>/tmp/sshd &
 known() { rm -f $1; for f in /etc/ssh/ssh_host_*_key.pub; do echo "127.0.0.1 $(cut -d' ' -f1,2 $f)" >>$1; done; }
 until ssh-keyscan -t ed25519 127.0.0.1 2>/dev/null | grep -q ssh; do sleep 0.2; done
 known /tmp/first

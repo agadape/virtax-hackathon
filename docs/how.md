@@ -87,7 +87,7 @@ A copy that does not run says why where its owner looks first, in `vx machine lo
 This is done only with `{"identity": true}`, in a copy, after the generators are repaired and before the application goes on. Without it the report has a note that says what of this the copy shares with its source.
 
 1. **machine-id.** `/etc/machine-id` and D-Bus's own file get a new one, if there was one. Where both had the same, they have the same again.
-2. **SSH host keys.** The agent takes the keys in `/etc/ssh`, and those that the server's settings and arguments name, also in files that those include. In the place of each it writes another of the same kind and strength, in OpenSSH's own form, with the same owner, rights and comment.
-3. **The server.** It has its keys in memory as well, so new files alone would change nothing. The agent leaves it the signal with which one tells it to read its settings again. It gets that when it is let go, before it waits for another connection.
+2. **SSH host keys.** The agent takes the keys in `/etc/ssh`, and those that the server's settings and arguments name, also in files that those include. If it cannot see all of that, or if a certificate names a key, the copy does not run. In the place of each it writes another of the same kind and strength, in OpenSSH's own form, with the same owner, rights and comment.
+3. **The server.** It has its keys in memory as well, so new files alone would change nothing. The agent leaves it the signal with which one tells it to read its settings again. It gets that when it is let go, before it waits for another connection. A server that was still starting does not wait for that signal yet and would end by it, so then the copy does not run either.
 
 The agent follows links by itself, as the program would see them: a link of the program's to `/keys` must not lead to the agent's own files.
