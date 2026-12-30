@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"io"
 	old "math/rand"
 	"math/rand/v2"
 	"os"
@@ -246,6 +247,91 @@ func TestGoSource(t *testing.T) {
 	}
 	if p, found := look(append(bytesOf([]uint64{0, 334}), make([]byte, whole-16)...), 64); len(found) > 0 || p.refilling {
 		t.Error("took zeros for one")
+	}
+}
+
+// TestGoLeft puts Go's own there, which has given some of a number's bytes.
+func TestGoLeft(t *testing.T) {
+	const size = 3 * chunk
+	mapped, err := syscall.Mmap(-1, 0, size, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_PRIVATE|syscall.MAP_ANON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Munmap(mapped)
+	self, err := open(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer self.mem.Close()
+	region := uint64(uintptr(unsafe.Pointer(&mapped[0])))
+	p := &process{pid: os.Getpid(), mem: self.mem, writable: spans{{region, region + size}}, code: self.code, nature: nature{golang: spans{{1, 2}}}}
+	look := func(state []uint64, shift int) []target {
+		clear(mapped)
+		copy(mapped[chunk-shift:], bytesOf(state))
+		found, _, err := p.scan()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	for gave := range 15 {
+		for _, shift := range []int{0, 8, 40, 48, page} {
+			r := old.New(old.NewSource(rand.Int64()))
+			r.Read(make([]byte, gave))
+			state := slices.Clone(unsafe.Slice((*uint64)(unsafe.Pointer(r)), 6))
+			found := look(state, shift)
+			if gave%7 == 0 {
+				if len(found) > 0 {
+					t.Errorf("after %d bytes nothing is left, and %v was found", gave, found)
+				}
+				continue
+			}
+			if len(found) != 1 || found[0].kind != kindGoLeft || found[0].at != region+uint64(chunk-shift+32) {
+				t.Fatalf("after %d bytes, %d before a block's end: %v", gave, shift, found)
+			}
+			if err := p.repair(found[0]); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.repair(found[0]); err != errChanged {
+				t.Error("wrote what it did not find: ", err)
+			}
+			now := words(mapped[chunk-shift:][:48])
+			if now[4] == state[4] || now[4] == 0 || now[4]>>goLeft(state[5]) != 0 {
+				t.Errorf("%x became %x", state[4], now[4])
+			}
+			if now[4] = state[4]; !slices.Equal(now, state) {
+				t.Error("wrote elsewhere")
+			}
+		}
+	}
+	r := old.New(old.NewSource(1))
+	r.Read(make([]byte, 3))
+	itself := unsafe.Slice((*uint64)(unsafe.Pointer(r)), 6)
+	noCode, err := p.words(itself[0], 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noCode[3] = region
+	both := struct { // as many programs have it
+		one    io.ReadWriter
+		other  io.ReadWriteCloser
+		n, all int
+	}{os.Stdin, os.Stdin, 5, 1}
+	for _, change := range []func(w []uint64){
+		func(w []uint64) { w[4] |= 1 << 62 },
+		func(w []uint64) { w[5] = 7 },
+		func(w []uint64) { w[0] = region },
+		func(w []uint64) { w[2] = w[1] },
+		func(w []uint64) { w[2] = w[0] },
+		func(w []uint64) { w[0], w[2] = w[2], w[0] },
+		func(w []uint64) { w[3] += 8 },
+		func(w []uint64) { w[0] = uint64(uintptr(unsafe.Pointer(&noCode[0]))) },
+		func(w []uint64) { copy(w, unsafe.Slice((*uint64)(unsafe.Pointer(&both)), 6)) },
+	} {
+		state := slices.Clone(unsafe.Slice((*uint64)(unsafe.Pointer(r)), 6))
+		if change(state); len(look(state, 64)) > 0 {
+			t.Errorf("%x is none", state)
+		}
 	}
 }
 

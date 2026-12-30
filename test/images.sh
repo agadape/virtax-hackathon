@@ -1,6 +1,6 @@
-# Builds images of the test programs in Rust, Go and Java, and puts them into the
+# Builds images of the test programs in Rust, Go, Java and C#, and puts them into the
 # registry of this machine's cluster.
-# usage: images.sh <rust-alpine|rust-debian|rust-old|go-cgo|go-pie|go-stripped|go-<version>|java-<tag of eclipse-temurin>>...
+# usage: images.sh <rust-alpine|rust-debian|rust-old|go-cgo|go-pie|go-stripped|go-<version>|java-<tag of eclipse-temurin>|dotnet-<tag of dotnet/runtime>>...
 set -eu
 cd "$(dirname "$0")"
 for name in "$@"; do
@@ -13,6 +13,7 @@ for name in "$@"; do
     go-stripped) with=(go=golang:1.25-alpine flags=-ldflags=-s) ;;
     go-*) with=("go=golang:${name#go-}-alpine") ;;
     java-*) with=("java=${name#java-}") ;;
+    dotnet-*) on=${name#dotnet-} with=("dotnet=${on%%-*}" "on=$on") ;;
   esac
   given=(); for w in "${with[@]}"; do given+=(--build-arg "$w"); done
   docker build --progress plain "${given[@]}" -t "localhost:5000/$name:1" -f "${name%%-*}.Dockerfile" .

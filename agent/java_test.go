@@ -5,6 +5,7 @@ import (
 	"crypto/sha1"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"os"
 	"slices"
 	"testing"
@@ -195,14 +196,230 @@ func TestJavaField(t *testing.T) {
 	}
 }
 
-// scanAll does what scan does with Java's, in memory that is a file.
-func (p *process) scanAll() (found []target) {
-	for at := uint64(javaHeap); at < javaHeap+8192; at += 8 {
-		if t, ok := p.javaAt(at, p.half(at+8)); ok && !slices.ContainsFunc(found, func(f target) bool { return f.at == t.at }) {
-			found = append(found, t)
+// putPlays gives that Java the classes of its generators for play, by the numbers 1024
+// (Random), 1032 (one of its own kinds), 1040 (SplittableRandom), 1048 (Thread), 1056
+// (AtomicLong) and 1064 (String).
+func putPlays(p *process) *javaPlays {
+	k := &javaPlays{
+		of: map[uint32]javaPlay{1024: playRandom, 1032: playRandom, 1040: playSplit, 1048: playThread}, atomic: 1056, text: 1064, long: 88,
+		at: map[string]uint64{
+			"AtomicLong.value": 16, "java/util/Random.seed": 24, "java/util/Random.haveNextNextGaussian": 12,
+			"java/util/SplittableRandom.seed": 16, "java/util/SplittableRandom.gamma": 24,
+			"java/lang/Thread.threadLocalRandomSeed": 40, "java/lang/Thread.threadLocalRandomProbe": 12, "java/lang/Thread.name": 48, "java/lang/Thread.eetop": 16,
+		},
+	}
+	for c := range k.of {
+		k.near[nearly(c)] = true
+	}
+	p.java.plays = k
+	return k
+}
+
+func TestJavaPlays(t *testing.T) {
+	const at, far, near = javaHeap + 1024, javaHeap + 4096, javaHeap + 1024 + 32
+	var shift uint64 // 0 when Java has little memory for objects, as in a small machine
+	random := func(put func(uint64, ...uint64), class, atomic, value uint64) {
+		put(at, 1, class|1<<32, 0x3FF0000000000000, atomic>>shift)
+		put(atomic, 1, 1056, value)
+	}
+	const step = 0x9E3779B97F4A7C15
+	for _, shift = range []uint64{3, 0} {
+		for _, c := range []struct {
+			what    string
+			make    func(put func(uint64, ...uint64))
+			found   bool
+			doubted bool
+			seed    uint64
+		}{
+			{"a Random", func(put func(uint64, ...uint64)) { random(put, 1024, near, 0xDEECE66D1234) }, true, false, near + 16},
+			{"one far from its number", func(put func(uint64, ...uint64)) { random(put, 1024, far, 0xDEECE66D1234) }, true, false, far + 16},
+			{"one of its own kinds", func(put func(uint64, ...uint64)) { random(put, 1032, near, 0xDEECE66D1234) }, true, false, near + 16},
+			{"one whose number is small", func(put func(uint64, ...uint64)) { random(put, 1024, near, 77) }, true, false, near + 16},
+			{"one that may be old, for its number counts for someone else", func(put func(uint64, ...uint64)) {
+				random(put, 1024, far, 77)
+				put(javaHeap+7008, far>>shift<<32)
+			}, false, true, 0},
+			{"one that may be old, for its number is someone's time", func(put func(uint64, ...uint64)) {
+				random(put, 1024, near, sinceStart()/2)
+				put(javaHeap+7008, near)
+			}, false, true, 0},
+			{"one that nobody has", func(put func(uint64, ...uint64)) {
+				random(put, 1024, near, 0xDEECE66D1234)
+				put(javaHeap+7000, 0)
+			}, false, false, 0},
+			{"one whose number is too long", func(put func(uint64, ...uint64)) { random(put, 1024, near, 1<<48) }, false, false, 0},
+			{"one whose number is something else by now", func(put func(uint64, ...uint64)) {
+				random(put, 1024, near, 0xDEECE66D1234)
+				put(near+8, 1064)
+			}, false, false, 0},
+			{"one whose number is another's lock by now", func(put func(uint64, ...uint64)) {
+				random(put, 1024, near, 1)
+				put(near+24, javaArray-1<<20)
+			}, false, false, 0},
+			{"one that has none", func(put func(uint64, ...uint64)) { put(at, 1, 1024, 0, 0) }, false, false, 0},
+			{"one that moved", func(put func(uint64, ...uint64)) {
+				random(put, 1024, near, 0xDEECE66D1234)
+				put(at, far+3)
+			}, false, false, 0},
+			{"another class", func(put func(uint64, ...uint64)) { random(put, 1016, near, 0xDEECE66D1234) }, false, false, 0},
+			{"a SplittableRandom", func(put func(uint64, ...uint64)) { put(at, 1, 1040, 5, step) }, true, false, at + 16},
+			{"one with an even step", func(put func(uint64, ...uint64)) { put(at, 1, 1040, 5, step+1) }, false, false, 0},
+			{"one with a step too plain", func(put func(uint64, ...uint64)) { put(at, 1, 1040, 5, 255) }, false, false, 0},
+			{"a thread's", func(put func(uint64, ...uint64)) {
+				put(at, 1, 1048|7<<32, 0x5000, 0, 0, 5, far>>shift)
+				put(far, 1, 1064)
+			}, true, false, at + 40},
+			{"that of one that has ended", func(put func(uint64, ...uint64)) { put(at, 1, 1048|7<<32, 0, 0, 0, 5, far>>shift); put(far, 1, 1064) }, false, false, 0},
+			{"that of one that asked for none", func(put func(uint64, ...uint64)) { put(at, 1, 1048, 0x5000, 0, 0, 0, far>>shift); put(far, 1, 1064) }, false, false, 0},
+			{"that of one that is none any more", func(put func(uint64, ...uint64)) {
+				put(at, 1, 1048|7<<32, 0x5000, 0, 0, 5, far>>shift)
+				put(far, 1, 1056)
+			}, false, false, 0},
+		} {
+			p, put := putJava(t)
+			p.java.objects.shift = shift
+			putPlays(p)
+			put(javaHeap+7000, at>>shift) // who has it
+			c.make(put)
+			was, _ := p.read(javaHeap, 8192)
+			found := p.scanAll()
+			if (len(found) == 1) != c.found || p.doubted.Load() != c.doubted {
+				t.Errorf("%s, shift %d: %d found, doubted %v", c.what, shift, len(found), p.doubted.Load())
+				continue
+			}
+			if !c.found {
+				continue
+			}
+			one := found[0]
+			if one.play.seed != c.seed {
+				t.Errorf("%s: its number is at %x, not %x", c.what, one.play.seed, c.seed)
+			}
+			if err := p.repair(one); err != nil {
+				t.Errorf("%s: %v", c.what, err)
+			}
+			now, _ := p.read(javaHeap, 8192)
+			for i := range now {
+				here := javaHeap + uint64(i)
+				if now[i] != was[i] && !(span{c.seed, c.seed + 8}).has(here) && here != one.play.ready {
+					t.Errorf("%s: wrote elsewhere, at %x", c.what, here)
+				}
+			}
+			if p.word(c.seed) == binary.LittleEndian.Uint64(was[c.seed-javaHeap:]) {
+				t.Error(c.what, "has the same number")
+			}
+			if one.play.ready != 0 && (now[one.play.ready-javaHeap] != 0 || p.word(c.seed)>>47 != 1) {
+				t.Error(c.what, "is not as a Random must be")
+			}
+			if again := p.scanAll(); len(again) != 1 || again[0].play != one.play {
+				t.Error(c.what, "is not found again")
+			}
+			if put(one.play.object+8, 1016); p.repair(one) != errChanged {
+				t.Error(c.what, "wrote over what it did not find")
+			}
+		}
+	}
+	// What new ones are seeded from.
+	p, put := putJava(t)
+	k := putPlays(p)
+	put(javaHeap+512, 1, 1056, 8682522807148012)
+	k.seeds = []uint64{javaHeap + 512, javaHeap + 2048}
+	seeds := p.playSeeds()
+	if len(seeds) != 1 || seeds[0].play.seed != javaHeap+528 {
+		t.Fatal(seeds)
+	}
+	if err := p.repair(seeds[0]); err != nil || p.word(javaHeap+528) == 8682522807148012 {
+		t.Error("what seeds new ones was not repaired:", err)
+	}
+	if put(javaHeap+520, 1024); p.repair(seeds[0]) != errChanged {
+		t.Error("wrote over what is no AtomicLong")
+	}
+}
+
+func TestInverse(t *testing.T) {
+	for _, n := range []uint64{1, 3, goldenStep, math.MaxUint64} {
+		if n*inverse(n) != 1 {
+			t.Error(n, inverse(n))
+		}
+	}
+}
+
+// playing is what one of Java's generators for play had.
+type playing struct {
+	target
+	was   uint64
+	about []byte
+}
+
+func playsWere(held map[int][]target) (all []playing) {
+	for pid, targets := range held {
+		p, err := open(pid)
+		if err != nil {
+			continue
+		}
+		for _, t := range targets {
+			if t.kind == kindJavaRandom {
+				about, _ := p.read(t.play.seed-16, 48)
+				all = append(all, playing{t, p.word(t.play.seed), about})
+			}
+		}
+		p.mem.Close()
+	}
+	return
+}
+
+// playsLost is how many go on from what they had: a few turns further.
+func playsLost(plays []playing) (n int) {
+	if len(plays) == 0 {
+		return
+	}
+	p, err := open(plays[0].pid)
+	if err != nil {
+		return
+	}
+	defer p.mem.Close()
+	for _, t := range plays {
+		now, then := p.word(t.play.seed), t.was
+		if t.play.ready != 0 && then < 1<<20 { // it was only being made, or is none
+			continue
+		}
+		for turn := 0; turn < 4096; turn++ {
+			if now == then {
+				n++
+				about, _ := p.read(t.play.seed-16, 48)
+				fmt.Printf("SOAK a generator of Java's went on from what it had, %d turns later: %x, %+v, % x, now % x\n", turn, t.of, t.play, t.about, about)
+				break
+			}
+			switch {
+			case t.play.step != 0:
+				then += t.play.step
+			case t.play.ready != 0:
+				then = (then*0x5DEECE66D + 0xB) & (1<<randomBits - 1)
+			default:
+				turn = 4096
+			}
 		}
 	}
 	return
+}
+
+// scanAll does what scan does with Java's, in memory that is a file.
+func (p *process) scanAll() (found []target) {
+	var plays []target
+	for at := uint64(javaHeap); at < javaHeap+8192; at += 8 {
+		if t, ok := p.javaAt(at, p.half(at+8)); ok && t.kind == kindJavaRandom {
+			plays = append(plays, t)
+		} else if ok && !slices.ContainsFunc(found, func(f target) bool { return f.at == t.at }) {
+			found = append(found, t)
+		}
+	}
+	if len(plays) == 0 {
+		return
+	}
+	owners := p.playOwners(plays)
+	for at := uint64(javaHeap); at < javaHeap+8192; at += 8 {
+		owners.see(p.word(at), at)
+	}
+	return append(found, owners.held(plays)...)
 }
 
 // javaRing is a program that writes all it gets from a SHA1PRNG round and round into

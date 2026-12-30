@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       image: { description: "An image of your own (empty: the whole proof)", default: "" }
-      ask: { description: "What to run in it to get a random value, unless the program is known", default: "" }
+      ask: { description: "What to run in it to get a random value, unless it is known or a server", default: "" }
       command: { description: "How to start it, unless the image says so", default: "" }
 permissions:
   contents: read

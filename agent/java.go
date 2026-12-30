@@ -55,7 +55,8 @@ type hotspot struct {
 	drbgs   []uint32          // those of DRBG
 	fields  map[string]uint64 // how far into those theirs are
 	seeder  uint64            // the SHA1PRNG that seeds all that have no state
-	foreign []string          // classes that make a SecureRandom's bytes, of which the agent knows nothing
+	foreign []string          // classes that make random numbers, of which the agent knows nothing
+	plays   *javaPlays        // and those that are not for secrets, when all was found
 }
 
 // javaState is what more there is to know of one.
@@ -220,9 +221,16 @@ func (p *process) javaClasses(j *hotspot, object uint64) error {
 	class, of := map[string]uint64{}, map[string][]uint64{}
 	for _, c := range below(object) {
 		switch name := p.className(j, c); name {
-		case "java/util/Random", "java/security/SecureRandomSpi", "sun/security/provider/AbstractDrbg", sha1PRNG + "$SeederHolder":
+		case "java/util/Random", "java/security/SecureRandomSpi", "sun/security/provider/AbstractDrbg", sha1PRNG + "$SeederHolder", "java/lang/Thread", "java/lang/Number", "java/lang/String", "java/util/SplittableRandom",
+			randomSupport + "AbstractSpliteratorGenerator":
 			class[name] = c
-			of[name] = below(c)
+			if name != "java/lang/Thread" {
+				of[name] = below(c)
+			}
+		default:
+			if isNewJava(name) {
+				class[name] = c
+			}
 		}
 	}
 	if class["java/util/Random"] == 0 && len(of) > 0 {
@@ -262,18 +270,15 @@ func (p *process) javaClasses(j *hotspot, object uint64) error {
 		}
 	}
 	if c := class[sha1PRNG+"$SeederHolder"]; c != 0 {
-		at, ok := p.field(j, c, "seeder")
-		mirror := p.word(c + j.at["Klass::_java_mirror"]) // the object that has a class's own fields
-		if j.at["a mirror's handle"] != 0 {
-			mirror = p.word(mirror)
-		}
-		if !ok || mirror == 0 {
+		seeder, ok := p.ofClass(j, c, "seeder")
+		if !ok {
 			return fmt.Errorf("what seeds its SHA1PRNG was not found")
 		}
-		if seeder := p.half(mirror + at); seeder != 0 { // or it is about to make one
+		if seeder != 0 { // or it is about to make one
 			j.seeder = j.objects.address(seeder)
 		}
 	}
+	p.javaPlaying(j, class, below)
 	return nil
 }
 
@@ -342,6 +347,17 @@ func (p *process) field(j *hotspot, class uint64, name string) (offset uint64, o
 	return
 }
 
+// fieldsOf is how many fields a class has of its own.
+func (p *process) fieldsOf(j *hotspot, class uint64) int {
+	if _, known := j.at["InstanceKlass::_fields"]; known {
+		b, _ := p.read(class+j.at["InstanceKlass::_java_fields_count"], 2)
+		return int(binary.LittleEndian.Uint16(b))
+	}
+	all := p.word(class + j.at["InstanceKlass::_fieldinfo_stream"])
+	b, _ := p.read(all+j.at["Array<u1>::_data"], 1)
+	return int(b[0]) - 1 // of that many or more, when it is large
+}
+
 // sha1Array is where the bytes of such an array are, when this is one.
 func (p *process) sha1Array(n uint32) (uint64, bool) {
 	at := p.java.objects.address(n)
@@ -356,6 +372,11 @@ func (p *process) sha1Array(n uint32) (uint64, bool) {
 // was moved from here is still found, and is not one any more.
 func (p *process) javaAt(at uint64, class uint32) (t target, ok bool) {
 	j := p.java
+	if j.plays != nil && j.plays.near[nearly(class)] {
+		if t, ok := p.playAt(at, class, false); ok || j.plays.of[class] != 0 {
+			return t, ok
+		}
+	}
 	if at < j.objects.base || class != j.sha1 && !slices.Contains(j.drbgs, class) {
 		return
 	}

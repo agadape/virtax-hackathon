@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"math/bits"
 	"slices"
 )
 
@@ -51,10 +52,9 @@ func (t twister) made(w []uint64, i int) bool {
 }
 
 // seeded is whether the table is as a seed makes it, and nothing was given out yet.
-// Of more than one number for a seed all make the first word the same.
 func (t twister) seeded(w []uint64) bool {
 	if t.bits == 32 && t.word(w, 0) == 1<<31 {
-		return true
+		return t.seededByMany(w)
 	}
 	for _, i := range []int{1, 2, 3, t.n - 1} {
 		before := t.word(w, i-1)
@@ -63,6 +63,35 @@ func (t twister) seeded(w []uint64) bool {
 		}
 	}
 	return true
+}
+
+// seededByMany is whether the table is as several numbers make it: Ruby's seeds, and
+// lists for numpy. Each is added in turn to a word of the table that one seed always
+// makes. So what was added must come again and again.
+func (t twister) seededByMany(w []uint64) bool {
+	x, always := make([]uint32, t.n), make([]uint32, t.n)
+	always[0] = 19650218
+	for i := range t.n {
+		x[i] = uint32(t.word(w, i))
+		if i > 0 {
+			always[i] = 1812433253*(always[i-1]^always[i-1]>>30) + uint32(i)
+		}
+	}
+	last := x[t.n-1]
+	x[1] = x[1] + 1 ^ (last^last>>30)*1566083941
+	for i := t.n - 1; i > 1; i-- {
+		x[i] = x[i] + uint32(i) ^ (x[i-1]^x[i-1]>>30)*1566083941
+	}
+	added := make([]uint32, t.n-3) // to the words from the fourth on
+	for i := range added {
+		added[i] = x[i+3] - (always[i+3] ^ (x[i+2]^x[i+2]>>30)*1664525)
+	}
+	for many := 1; many <= t.n/2; many++ {
+		if slices.Equal(added[many:], added[:len(added)-many]) {
+			return true
+		}
+	}
+	return false
 }
 
 // varied is whether the table can be random at all: no two words alike, none small.
@@ -81,7 +110,42 @@ func (t twister) varied(w []uint64) bool {
 		}
 		seen[v] = true
 	}
-	return len(seen) > t.n-4
+	return len(seen) > t.n-4 && t.free(w, 0, t.n/2) && t.free(w, t.n/2, t.n)
+}
+
+// isTable is whether that can be all of a table that is still used. Where one was given
+// up, what came later may have taken a part of it: a number, or where something is. In
+// a table those come by chance once in millions, but for its first word, which may be a
+// seed. Where each number has room for two, only 0 is so rare.
+func (p *process) isTable(t twister, w []uint64) bool {
+	for _, v := range w[1:t.length()] {
+		if v == 0 || t.room*8 == t.bits && (v < 1<<32 || p.writable.has(v) || p.code.has(v)) {
+			return false
+		}
+	}
+	return t.varied(w)
+}
+
+// free is whether no bit of these words follows from the others of it: then as many
+// words as it has bits are such that none is what some others make when they are added
+// without a carry. Of random words that is always so. Of addresses and what is made of
+// them it is not, for most of their bits are the same. Chromium has lists of free
+// memory, an address and its opposite in turn, whose last word would be right.
+func (t twister) free(w []uint64, from, to int) bool {
+	var by [64]uint64
+	free := 0
+	for i := from; i < to && free < t.bits; i++ {
+		for v := t.word(w, i); v != 0; {
+			high := bits.Len64(v) - 1
+			if by[high] == 0 {
+				by[high] = v
+				free++
+				break
+			}
+			v ^= by[high]
+		}
+	}
+	return free == t.bits
 }
 
 // beginsAnew is whether some word of a table was just made, and those after it not yet.
@@ -115,7 +179,7 @@ func (p *process) twisterAt(w []uint64, i int, at uint64) (t target, ok, making 
 		}
 		start := at - uint64(i-from)*8
 		next, table := w[i-1]-start, w[from:from+twister32.length()]
-		if fits := next == (624-given)*4 || next == (625-given)*4 || given%624 == 0 && (next == 0 || next == 624*4); !fits || !twister32.varied(table) {
+		if fits := next == (624-given)*4 || next == (625-given)*4 || given%624 == 0 && (next == 0 || next == 624*4); !fits || !p.isTable(twister32, table) {
 			continue
 		}
 		if twister32.made(table, 623) || twister32.seeded(table) {
@@ -133,7 +197,10 @@ func (p *process) twisterAt(w []uint64, i int, at uint64) (t target, ok, making 
 			return false
 		}
 		table := w[from : from+kind.length()]
-		if last := kind.made(table, kind.n-1); !last && int(given) < kind.n || !kind.varied(table) {
+		// The first table of numpy's of now is the kernel's randomness, but for its first
+		// word, and the one number that it gives of that is its last.
+		first := len(p.numpy) > 0 && given == 623 && kind == twister32 && kind.word(table, 0) == 1<<31
+		if last := first || kind.made(table, kind.n-1); !last && int(given) < kind.n || !p.isTable(kind, table) {
 			return false
 		} else if last || kind.seeded(table) {
 			t, ok = is(kind, from), true

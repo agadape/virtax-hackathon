@@ -1,11 +1,14 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"unsafe"
 )
 
 func TestMakersIn(t *testing.T) {
@@ -27,6 +30,12 @@ func TestMakersIn(t *testing.T) {
 		found := makersIn([]byte("needs OpenSSL 3 or OpenSSL later\x00" + text + "\x00"))
 		if len(found) != 1 || found[0] != want {
 			t.Errorf("%q: %v", text, found)
+		}
+	}
+	for text, want := range map[string]int{"": 1, "OpenSSL 1.1.1 (compatible; BoringSSL)": 1, "AWS-LC 1.60": 0, "OpenSSL 3.5.10 5 Aug 2026": 1} {
+		found := makersIn(append([]byte(text+"\x00"), boringMask...))
+		if len(found) != want || want > 0 && (found[0].name == "BoringSSL") == strings.HasPrefix(text, "OpenSSL 3") || want > 0 && found[0].is != repaired {
+			t.Errorf("%q and what BoringSSL has: %v", text, found)
 		}
 	}
 	if found := makersIn([]byte("OpenSSL is not here, nor LibreSSL, nor what writes SQLite format 3\x00 in 2025-07-30 19:33:53 ")); len(found) != 0 {
@@ -129,5 +138,36 @@ func TestMoved(t *testing.T) {
 		if got := l.moved(c.offset, by+c.wants); got != by {
 			t.Errorf("what is at %x of the file was moved by %x", c.offset, got)
 		}
+	}
+}
+
+// TestHollow makes a file as .NET does, as long as all of a computer's memory, and
+// asks for it in the way that the agent comes to one.
+func TestHollow(t *testing.T) {
+	name := []byte("doublemapper\x00")
+	made := func(long int64, written int) string {
+		fd, _, no := syscall.Syscall(319, uintptr(unsafe.Pointer(&name[0])), 0, 0) // memfd_create
+		if no != 0 {
+			t.Skip("no such file here: ", no)
+		}
+		t.Cleanup(func() { syscall.Close(int(fd)) })
+		if err := syscall.Ftruncate(int(fd), long); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := syscall.Pwrite(int(fd), make([]byte, written), 0); err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("/proc/self/fd/%d", fd)
+	}
+	if path := made(1<<40, 1<<20); !hollow(path) {
+		t.Error("the agent would read what is nearly empty")
+	} else if _, err := readLibrary(path, 1<<40); err == nil {
+		t.Error("the agent reads a file of any length")
+	}
+	if hollow(made(1<<20, 1<<20)) {
+		t.Error("a program in memory would not be read")
+	}
+	if self, err := os.Executable(); err != nil || hollow(self) {
+		t.Error("a file on a disk would not be read", err)
 	}
 }

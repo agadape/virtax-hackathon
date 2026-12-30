@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"math/bits"
 	"os"
 	"regexp"
 	"slices"
@@ -17,6 +18,7 @@ import (
 const (
 	kindGo       = "go-rand"
 	kindGoSource = "go-source"
+	kindGoLeft   = "go-left"
 
 	goReady = 32 * 8        // how many bytes it makes at a time
 	goWords = goReady/8 + 4 // how many words from its first to how many are given out
@@ -34,7 +36,6 @@ var knownGo = []string{"22", "23", "24", "25", "26", "27", "28"}
 // goMore are functions that make, or keep, random numbers in a way that proves
 // nothing. A program has their names if it calls them, also without its symbols.
 var goMore = []struct{ function, what string }{
-	{"math/rand.Read", "up to 7 bytes that math/rand.Read has left"},
 	{"math/rand/v2.NewPCG", "a generator that it made with rand.NewPCG"},
 	{"math/rand/v2.(*PCG).Uint64", "a generator that it made with rand.NewPCG"},
 	{"golang.org/x/exp/rand.NewSource", "golang.org/x/exp/rand"},
@@ -166,14 +167,67 @@ func (p *process) goSourceAt(w []uint64, i int, at uint64) (t target, ok, making
 		return // this is what is before one, and its first place
 	}
 	off := (second - first - goApart + 2*n) % n
-	if off > 1 || !goTable.varied(w[i+1:]) {
+	if off > 1 || !p.isTable(goTable, w[i+1:]) {
 		return
 	}
-	if off == 1 || first < 0 || second < 0 { // each goes down by one, and from 0 to the end
-		return t, false, true
-	}
 	from := at + 8
-	return target{kind: kindGoSource, pid: p.pid, at: from, of: from, old: bytesOf(w[i-1 : i+1+goTable.n]), bytes: []span{{from, from + uint64(goTable.length())*8}}}, true, false
+	t = target{kind: kindGoSource, pid: p.pid, at: from, of: from, old: bytesOf(w[i-1 : i+1+goTable.n]), bytes: []span{{from, from + uint64(goTable.length())*8}}}
+	making = off == 1 || first < 0 || second < 0 // each goes down by one, and from 0 to the end
+	return t, !making, making
+}
+
+// whole is where all of one is, from its first place to the end of its table.
+func (t target) whole() span { return span{t.at - 16, t.at - 16 + uint64(len(t.old))} }
+
+// goLeftAt is what Read of math/rand has left of a number, when this word says how many
+// bytes of it that are. Before that come the number, and twice what makes them: its type
+// for one interface or another, and where it is. Many a Go program has the same thing
+// there for two interfaces, but only math/rand has a Source and then a Source64.
+func (p *process) goLeftAt(w []uint64, i int, at uint64) (t target, ok bool) {
+	if i < 5 || w[i] == 0 || w[i] > 6 || w[i-1] == 0 || bits.Len64(w[i-1]) > goLeft(w[i]) || w[i-4] == 0 || w[i-4] != w[i-2] {
+		return
+	}
+	source := p.goSourceType(w[i-5], 2)
+	if source == 0 || p.goSourceType(w[i-3], 3) != source {
+		return
+	}
+	from := at - 8
+	return target{kind: kindGoLeft, pid: p.pid, at: from, of: from, old: bytesOf(w[i-5 : i+1])}, true
+}
+
+// goSourceType is what type this table has for an interface of math/rand's with so many
+// functions, or 0 if it is no such table.
+func (p *process) goSourceType(table, functions uint64) uint64 {
+	if table == 0 || table%8 != 0 {
+		return 0
+	}
+	is, err := p.words(table, 4)
+	if err != nil || !p.code.has(is[3]) || is[0]%8 != 0 {
+		return 0
+	}
+	face, err := p.words(is[0], 9)
+	if err != nil || face[8] != functions {
+		return 0
+	}
+	if of, err := p.read(face[6], len(goRand)); err != nil || string(of) != goRand {
+		return 0
+	}
+	return is[1]
+}
+
+// goRand is how Go writes the name of a package.
+const goRand = "\x00\x09math/rand"
+
+// goLeft is how many bits are left of a number of 63 with so many whole bytes.
+func goLeft(count uint64) int { return int(8*count + 7) }
+
+// freshGoLeft is as much that is new.
+func (p *process) freshGoLeft(t target) ([]byte, error) {
+	if now, err := p.read(t.at-32, len(t.old)); err != nil || !bytes.Equal(now, t.old) {
+		return nil, errChanged
+	}
+	left := goLeft(binary.LittleEndian.Uint64(t.old[40:]))
+	return bytesOf([]uint64{binary.LittleEndian.Uint64(fresh(8))>>(64-left) | 1}), nil
 }
 
 // golangLacks is whether fewer generators were found than there must be. The runtime

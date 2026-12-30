@@ -18,30 +18,44 @@ async function listen(client, machine, signal, lines) {
   } catch { /* the machine is gone */ }
 }
 
-/** Runs the whole comparison on real machines, with the agent in them or without. */
+/** All that was answered, so that anyone can compare it again. */
+const told = (before, after, fresh) => {
+  const [source, ...copies] = after.map((answers) => answers.map(Object.fromEntries)), plain = (answers) => answers.map(Object.fromEntries);
+  return { before: plain(before), source: source ?? [], copies, afresh: plain(fresh) };
+};
+
+/** Runs the whole comparison on real machines, with the agent in them or without. `ask` is a command, or answers itself with the values of a machine. */
 export async function check(client, { image, command, env = {}, ask, guarded, forks = 3, asks = 5, patience = 120_000 }) {
   const made = [], from = [], said = new Map(), done = new AbortController();
   let point;
   const keep = async (machine) => { made.push(await machine); return machine; };
   const answer = async (machine) => {
+    if (typeof ask === "function") return within(LONG + 20, "to ask its ports", ask(machine));
     const began = Date.now();
     const { code, output, errors } = await within(LONG + 20, `'${ask}'`, client.machine.exec(machine, ["sh", "-c", ask], { timeout: LONG }));
     if (code !== 0) throw new Error(Date.now() - began < LONG * 1000 ? `'${ask}' ended with ${code}: ${Buffer.from(errors)}` : `'${ask}' had no answer after ${LONG} seconds`);
     return values(Buffer.from(output).toString());
   };
+  const last = (machine) => (said.get(machine.id)?.length ? ` It said last:\n  ${said.get(machine.id).join("\n  ")}` : " It said nothing.");
+  /** Throws if the program of this machine is not there any more. */
+  const lives = async (machine) => {
+    const { phase, name } = await client.machine.get(machine);
+    if (phase !== "running") throw new Error(`the machine '${name}' is ${phase}, for its program ended.${last(machine)}`);
+  };
   const ready = async (machine) => {
     for (const give = Date.now() + patience; ; await sleep(500)) try { return await answer(machine); } catch (error) {
-      const { phase } = await client.machine.get(machine), last = said.get(machine.id);
-      const told = last.length ? ` It said last:\n  ${last.join("\n  ")}` : " It said nothing.";
-      if (phase !== "running") throw new Error(`the machine is ${phase}, for its program ended.${told}`);
+      await lives(machine);
       if (Date.now() < give) continue;
-      const other = /\blocalhost\b/.test(ask) ? " In some images localhost is only ::1, so try 127.0.0.1." : "";
-      throw new Error(`${error.message.trim()}, for ${patience / 1000} seconds.${other} The program runs.${told}`);
+      const other = typeof ask === "string" && /\blocalhost\b/.test(ask) ? " In some images localhost is only ::1, so try 127.0.0.1." : "";
+      throw new Error(`${error.message.trim()}, for ${patience / 1000} seconds.${other} The program runs.${last(machine)}`);
     }
   };
   // Some programs refuse to answer while they are busy, as Directus does on a small computer.
   const again = async (machine) => {
-    for (const give = Date.now() + LONG * 1000; ; await sleep(1000)) try { return await answer(machine); } catch (error) { if (Date.now() > give) throw error; }
+    for (const give = Date.now() + LONG * 1000; ; await sleep(1000)) try { return await answer(machine); } catch (error) { 
+      await lives(machine);
+      if (Date.now() > give) throw new Error(`the machine '${(await client.machine.get(machine)).name}': ${error.message.trim()}.${last(machine)}`);
+    }
   };
   const several = async (machine) => { const all = []; for (let i = 0; i < asks; i++) all.push(await again(machine)); return all; };
   try {
@@ -57,13 +71,21 @@ export async function check(client, { image, command, env = {}, ask, guarded, fo
     const before = [await ready(source), ...(await several(source))], fresh = [await ready(afresh), ...(await several(afresh))];
     point = await within(120, "to capture the machine", client.machine.capture(source, {}, { wait: true }));
     const copies = [];
-    for (let i = 1; i <= forks; i++) copies.push(await keep(within(120, "to start a copy", fork(client, point, { name: `copy ${i}` }))));
-    const agent = guarded ? await within(60, "the agent's report", Promise.all(copies.map((m) => report(client, m)))) : [];
+    for (let i = 1; i <= forks; i++) {
+      const copy = await keep(within(120, "to start a copy", fork(client, point, { name: `copy ${i}` })));
+      copies.push(copy); said.set(copy.id, []); listen(client, copy, done.signal, said.get(copy.id));
+    }
+    // Where there is much memory, the agent goes on looking through it in the copy.
+    const settled = async (m) => { for (;; await sleep(500)) { const told = await report(client, m); if (told.state !== "held") return told; } };
+    const agent = guarded ? await within(120, "the agent's work", Promise.all(copies.map(settled))) : [];
     const refused = agent.find((r) => ["refused", "ended"].includes(r.state));
-    if (refused) return { state: "refused", refusals: refused.refusals ?? [], warnings: refused.warnings ?? [], values: {} };
+    if (refused) return { state: "refused", refusals: refused.refusals ?? [], warnings: refused.warnings ?? [], values: {}, answers: told(before, [], fresh) };
     const after = [];
     for (const m of [source, ...copies]) after.push(await several(m));
-    return { state: agent[0]?.state ?? "alone", warnings: agent[0]?.warnings ?? [], values: compare(before, after, fresh) };
+    return { state: agent[0]?.state ?? "alone", warnings: agent[0]?.warnings ?? [], values: compare(before, after, fresh), answers: told(before, after, fresh) };
+  } catch (error) {
+    for (const machine of made) if ((await client.machine.get(machine).catch(() => ({}))).phase === "stopped") await lives(machine); // then that is why
+    throw error;
   } finally {
     done.abort();
     const drop = (promise) => within(60, "to remove it", promise).catch(() => {});

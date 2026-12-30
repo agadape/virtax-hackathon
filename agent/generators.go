@@ -33,6 +33,7 @@ type target struct {
 	twister twister
 	rust    rustState
 	java    javaState
+	play    playState
 	code    span   // openssl, programs: where its functions are
 	spent   uint64 // node, pools: what says that all of the cache is used
 	bytes   []span // node, pools, programs: the cache or the state itself, where its bytes are random
@@ -40,6 +41,7 @@ type target struct {
 	filling uint64 // node: the variable that says that new bytes are on their way
 	ended   bool   // node: what is left of a thread that has ended
 	live    bool   // node: a thread may be using it, or new bytes be on their way
+	small   bool   // v8-math: it is one of Chromium's
 }
 
 var errChanged = errors.New("it is not what was found there")
@@ -60,7 +62,11 @@ func (p *process) scan() ([]target, uint64, error) {
 	known := map[uint64]bool{}
 	pages := map[uint64]bool{} // where V8 may have one, and whether a context of JavaScript's is there
 	module := false
-	var stores []target // that Bun may have
+	var stores []target                                  // that Bun may have
+	var plays []target                                   // that Java may have
+	var sources, moving []target                         // that Go may have, and those in the middle of a step
+	var parts goSpans                                    // of Go's memory
+	states, fronts := map[uint64]smallState{}, []front{} // that Chromium may have
 	add := func(t target) {
 		mu.Lock()
 		if !known[t.at] {
@@ -82,13 +88,17 @@ func (p *process) scan() ([]target, uint64, error) {
 		if p.rust || len(p.golang) > 0 {
 			more = 2 * rustNear // what is before a word may be in the block before this one
 		}
-		if p.twister || len(p.golang) > 0 || p.bun {
+		if p.twister || len(p.golang) > 0 || p.boring {
 			more = 640
 		}
 		for i, v := range b.words[:min(b.fresh+more, len(b.words))] {
 			if p.java != nil && i > 0 && uint32(v) != 0 { // an object's class is its second word
-				if t, ok := p.javaAt(b.at+uint64(i-1)*8, uint32(v)); ok {
+				if t, ok := p.javaAt(b.at+uint64(i-1)*8, uint32(v)); ok && t.kind != kindJavaRandom {
 					add(t)
+				} else if ok && p.playing.Add(1) <= mostLeft {
+					mu.Lock()
+					plays = append(plays, t)
+					mu.Unlock()
 				}
 			}
 			if len(p.golang) > 0 && (v>>32 == goReady/8 || v>>32 == goNext) {
@@ -104,20 +114,49 @@ func (p *process) scan() ([]target, uint64, error) {
 			if len(p.golang) > 0 && i > 0 && (v < uint64(goTable.n) || v == math.MaxUint64) {
 				t, ok, making := p.goSourceAt(b.words, i, b.at+uint64(i)*8)
 				if ok {
-					add(t)
+					mu.Lock()
+					sources = append(sources, t)
+					mu.Unlock()
 				} else if making {
 					mu.Lock()
-					p.refilling = true
+					moving = append(moving, t)
 					mu.Unlock()
 				}
 			}
-			if p.bun && (uint32(v) == 13 || uint32(v) == 14) {
+			if len(p.golang) > 0 && v%goPage == 0 && v != 0 && i+goSpanWords <= len(b.words) {
+				if s, ok := goSpanAt(b.words[i:]); ok {
+					mu.Lock()
+					parts = append(parts, s)
+					mu.Unlock()
+				}
+			}
+			if len(p.golang) > 0 && v-1 < 6 {
+				if t, ok := p.goLeftAt(b.words, i, b.at+uint64(i)*8); ok {
+					add(t)
+				}
+			}
+			if p.boring && (uint32(v) == 13 || uint32(v) == 14) {
 				t, ok, making := p.boringAt(b.words, i, b.at+uint64(i)*8)
 				if ok {
 					add(t)
 				} else if making {
 					mu.Lock()
-					p.making = "Bun's BoringSSL was taking a new key"
+					p.encrypts = true
+					mu.Unlock()
+				}
+			}
+			if p.chromium && v != 0 && i < b.fresh {
+				at := b.at + uint64(i)*8
+				if s, ok := smallStateAt(b.words, i, at); ok {
+					mu.Lock()
+					states[s.object] = s
+					mu.Unlock()
+				}
+				if uint32(v) == 0 && v>>36 != 0 && v>>47 == 0 {
+					mu.Lock()
+					if len(fronts) < mostFronts {
+						fronts = append(fronts, front{at, v})
+					}
 					mu.Unlock()
 				}
 			}
@@ -208,6 +247,28 @@ func (p *process) scan() ([]target, uint64, error) {
 			}
 		}
 	})
+	parts = parts.sorted()
+	for _, t := range sources {
+		if !parts.apart(t.whole()) {
+			add(t)
+		}
+	}
+	for _, t := range moving {
+		p.refilling = p.refilling || !parts.apart(t.whole())
+	}
+	for _, t := range p.playSeeds() {
+		add(t)
+	}
+	if err == nil && len(plays) > 0 {
+		held, more, wrong := p.heldPlays(plays)
+		if p.playing.Load() <= mostLeft {
+			p.playing.Store(int64(len(held)))
+		}
+		for _, t := range held[:min(len(held), mostPlays)] {
+			add(t)
+		}
+		read, err = read+more, wrong
+	}
 	if err == nil && p.bun {
 		sure, more, wrong := p.pointedTo(stores)
 		others, wrongToo := p.rc4()
@@ -220,7 +281,14 @@ func (p *process) scan() ([]target, uint64, error) {
 		}
 		read, err = read+more, errors.Join(wrong, wrongToo)
 	}
-	if err != nil || len(caches)+len(arrays) == 0 && !module && !p.node {
+	if err == nil && p.chromium {
+		small, more, wrong := p.smallV8(states, fronts)
+		for _, t := range small {
+			add(t)
+		}
+		read, err = read+more, wrong
+	}
+	if err != nil || p.chromium || len(caches)+len(arrays) == 0 && !module && !p.node {
 		return found, read, err
 	}
 	// A copy that is out of date is no reason for doubt when another, of the same
@@ -426,6 +494,18 @@ func (p *process) repair(t target) error {
 		}
 		return write(t.at, make([]byte, 4))
 	case kindV8:
+		if t.small {
+			store, state, err := p.freshSmall(t)
+			if err != nil {
+				return err
+			}
+			if store != nil {
+				if err := write(t.at, store); err != nil {
+					return err
+				}
+			}
+			return write(t.state, state)
+		}
 		if form, making := p.provesV8(t); form != t.form || making {
 			return errChanged
 		}
@@ -450,12 +530,14 @@ func (p *process) repair(t target) error {
 			return errChanged
 		}
 		return write(t.at, append([]byte{0x70, 2, 0, 0}, fresh(624*4)...)) // index 624: make new numbers first
-	case kindRedis, kindNginx, kindPostgres, kindMySQL, kindSQLite:
+	case kindRedis, kindNginx, kindPostgres, kindMySQL, kindSQLite, kindPHP:
 		at, b, err := p.freshPrograms(t)
 		if err != nil {
 			return err
 		}
 		return write(at, b)
+	case kindJavaRandom:
+		return p.repairPlay(t, write)
 	case kindSHA1PRNG, kindDRBG:
 		return p.repairJava(t, write)
 	case kindRust:
@@ -476,7 +558,19 @@ func (p *process) repair(t target) error {
 			return err
 		}
 		return write(t.at, b)
-	case kindBoring, kindStore, kindRC4:
+	case kindGoLeft:
+		b, err := p.freshGoLeft(t)
+		if err != nil {
+			return err
+		}
+		return write(t.at, b)
+	case kindBoring:
+		b, err := p.freshBoring(t)
+		if err != nil {
+			return err
+		}
+		return write(t.at, b)
+	case kindStore, kindRC4:
 		b, err := p.freshBun(t)
 		if err != nil {
 			return err

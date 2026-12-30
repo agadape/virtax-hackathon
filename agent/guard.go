@@ -62,7 +62,6 @@ type report struct {
 
 type guard struct {
 	mu     sync.Mutex
-	config config
 	report report
 	mark   uint64    // the kernel log's last message before the snapshot
 	sign   sign      // and what virtax told
@@ -72,6 +71,10 @@ type guard struct {
 	busy   map[int]nature // by pid, of those where a thread may be at a bad moment
 	java   bool           // there is one
 	forked bool           // this memory was copied since it was held
+
+	configMu sync.Mutex
+	config   config
+	given    bool // since the agent began
 
 	libraryMu sync.Mutex
 	libraries map[string]library // by file
@@ -87,14 +90,28 @@ func (g *guard) now() report {
 	return r
 }
 
+// configure answers at once, also while the agent looks through the memory. virtax
+// configures the agent anew in each copy, and unless that has an answer within five
+// seconds it does not tell the agent at all that this is a copy.
 func (g *guard) configure(raw []byte) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
 	var c config
-	if len(raw) == 0 || json.Unmarshal(raw, &c) == nil {
-		g.config = c
-		g.save()
+	if len(raw) > 0 && json.Unmarshal(raw, &c) != nil {
+		return
 	}
+	g.configMu.Lock()
+	g.config, g.given = c, true
+	g.configMu.Unlock()
+	go func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.save()
+	}()
+}
+
+func (g *guard) settings() config {
+	g.configMu.Lock()
+	defer g.configMu.Unlock()
+	return g.config
 }
 
 func (g *guard) refuse(format string, a ...any) {
@@ -135,7 +152,7 @@ func (g *guard) beforeCapture() {
 func (g *guard) hold(deadline time.Time) {
 	last := deadline.Add(-freezeBudget)
 	for looks := 1; ; looks++ {
-		wait := g.look(deadline)
+		wait := g.look(deadline, looks)
 		g.report.Looks = looks
 		if wait == 0 || time.Now().Add(wait).After(last) {
 			return
@@ -172,8 +189,9 @@ func (g *guard) byProcess() map[int][]target {
 }
 
 // look freezes the application and finds its generators. It answers how long to
-// let it go on when it came at a bad moment, and another would do.
-func (g *guard) look(deadline time.Time) (wait time.Duration) {
+// let it go on when it came at a bad moment, and another would do. It is told how many
+// looks this is.
+func (g *guard) look(deadline time.Time, looks int) (wait time.Duration) {
 	g.report = report{State: "held", Found: map[string]int{}}
 	g.held, g.busy, g.java = nil, map[int]nature{}, false
 	mark, err := lastKernelMessage()
@@ -218,20 +236,37 @@ func (g *guard) look(deadline time.Time) (wait time.Duration) {
 			}
 		}
 		use := p.inUse(targets)
-		if len(targets)+len(p.keys)+len(p.unnamed)+len(p.mixers)+len(p.golang) > 0 || p.java != nil || p.bun {
+		if len(targets)+len(p.keys)+len(p.unnamed)+len(p.mixers)+len(p.golang) > 0 || p.java != nil || p.boring {
 			g.busy[pid] = p.nature
 		}
-		if use == "" && p.chacha {
-			use = "SQLite was making random bytes"
+		halfway := p.chacha || p.refilling
+		if halfway && p.abandoned(looks) {
+			g.note("process %d has what is left of a generator that nobody goes on with", pid)
+			halfway = false
 		}
-		if use == "" && (p.refilling || p.golangLacks(count(targets)[kindGo])) {
+		switch {
+		case use != "":
+		case halfway && p.chacha:
+			use = "SQLite was making random bytes"
+		case halfway || p.golangLacks(count(targets)[kindGo]):
 			use = "a generator was making its next numbers"
+		}
+		if p.encrypts && p.bun {
+			p.making = "Bun's BoringSSL was making random bytes"
+		} else if p.encrypts {
+			use = "a BoringSSL was making random bytes"
 		}
 		if len(p.twisted) > 0 && count(targets)[kindTwister] == 0 {
 			g.warn("process %d (%s): the agent did not find the Mersenne Twister of %s, if there is one yet", pid, filepath.Base(p.exe), strings.Join(p.twisted, ", "))
 		}
 		if n := count(targets); n[kindStore] > n[kindBoring] && p.making == "" { // each was filled from one
 			p.making = "the agent found fewer generators of Bun's BoringSSL than there must be"
+		}
+		if n := p.playing.Load(); n > mostPlays {
+			g.warn("process %d (%s): of %d generators of Java's not all are repaired", pid, filepath.Base(p.exe), n)
+		}
+		if p.doubted.Load() {
+			g.warn("process %d (%s): the state of one of Java's Random could be something else by now, and is not repaired", pid, filepath.Base(p.exe))
 		}
 		if p.otherNumpy {
 			g.warn("process %d (%s): numpy's Philox or SFC64 is not repaired", pid, filepath.Base(p.exe))
@@ -276,12 +311,15 @@ func (g *guard) look(deadline time.Time) (wait time.Duration) {
 		if knows["OpenSSL"] && has[kindOpenSSL] == 0 {
 			g.note("process %d has not used its OpenSSL's generator", pid)
 		}
+		if p.boring && has[kindBoring] == 0 && !p.encrypts {
+			g.note("process %d has not used its BoringSSL's generator", pid)
+		}
 	}
 	g.report.ScanMs = ms(start)
 	if time.Now().After(deadline) {
 		g.note("its memory took longer to look through than virtax waits")
 	}
-	if g.config.Strict && len(g.report.Warnings) > 0 {
+	if g.settings().Strict && len(g.report.Warnings) > 0 {
 		g.refuse("strict: %d warnings", len(g.report.Warnings))
 	}
 	return wait
@@ -305,7 +343,7 @@ func (g *guard) keeps(kind string) bool {
 	if kind == kindSeed {
 		kind = kindV8
 	}
-	return slices.Contains([]string{kindV8, kindPython, kindMySQL, kindPostgres, kindC, kindTwister, kindGoSource, kindNumpy}, kind) && slices.Contains(g.config.Keep, kind)
+	return slices.Contains([]string{kindV8, kindPython, kindMySQL, kindPostgres, kindC, kindTwister, kindGoSource, kindNumpy, kindJavaRandom, kindPHP}, kind) && slices.Contains(g.settings().Keep, kind)
 }
 
 // afterFork runs in the copy: nothing of the application has run yet.

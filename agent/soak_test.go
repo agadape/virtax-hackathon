@@ -7,12 +7,15 @@ import (
 	"math/rand/v2"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
 var soak = flag.Duration("soak", 0, "stop, scan, repair and let go the programs in other containers for so long")
+
+var without = flag.String("without", "", "kinds that are found, but not repaired")
 
 // makesKey asks what a program said last whether it makes RSA keys, and one now.
 func makesKey(pid int) (makes, now bool) {
@@ -37,6 +40,7 @@ func TestSoak(t *testing.T) {
 	g := &guard{libraries: map[string]library{}}
 	g.learnMakers() // as the agent does before anyone takes a snapshot
 	numbers := regexp.MustCompile(`process \d+|at [0-9a-f]+|go-rand:\d+`)
+	told := map[string]bool{}
 	seen, rounds, refused, looks, live, lost, held, amid := map[string]int{}, 0, 0, 0, 0, 0, 0, 0
 	var freeze, scan, repair, longest float64
 	type place struct {
@@ -74,6 +78,7 @@ func TestSoak(t *testing.T) {
 		var rust []running
 		var java []javaRing
 		var tables, numpy, ofBun []target
+		var plays []playing
 		g.hold(start.Add(hookBudget))
 		if g.report.State == "held" {
 			for pid := range g.busy {
@@ -116,6 +121,12 @@ func TestSoak(t *testing.T) {
 			for _, target := range g.held {
 				switch target.kind {
 				case kindTwister:
+					if about := fmt.Sprintf("%d at %x", target.pid, target.at); !told[about] {
+						told[about] = true
+						exe, _ := os.Readlink(fmt.Sprintf("/proc/%d/exe", target.pid))
+						w := words(target.old)
+						fmt.Printf("SOAK a twister: round %d, %s in %s, room %d, made %v, seeded %v, begins %x\n", rounds, about, exe, target.twister.room, target.twister.made(w, target.twister.n-1), target.twister.seeded(w), w[:4])
+					}
 					tables = append(tables, target)
 				case kindNumpy:
 					numpy = append(numpy, target)
@@ -123,6 +134,8 @@ func TestSoak(t *testing.T) {
 					ofBun = append(ofBun, target)
 				}
 			}
+			plays = playsWere(g.byProcess())
+			g.held = slices.DeleteFunc(g.held, func(t target) bool { return *without == "all" || slices.Contains(strings.Split(*without, ","), t.kind) })
 			g.repairHeld()
 			each(func(of place, now [2]uint64) { given[of] = now })
 		}
@@ -132,7 +145,7 @@ func TestSoak(t *testing.T) {
 		for _, r := range rust {
 			lost += r.lost()
 		}
-		lost += twistersLost(tables) + numpyLost(numpy)
+		lost += playsLost(plays) + twistersLost(tables) + numpyLost(numpy)
 		if len(ofBun) > 0 {
 			lost += bunLost(ofBun)
 		}

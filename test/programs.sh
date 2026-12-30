@@ -7,6 +7,8 @@ elif has cpp-twister; then
   exec cpp-twister
 elif has java; then
   exec java -Xmx${HEAP:-200m} $JAVA -cp / Random ticks
+elif has dotnet; then
+  exec dotnet /app/random.dll ticks
 elif has go-random; then
   exec go-random ticks
 elif has rust-random; then

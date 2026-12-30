@@ -72,7 +72,7 @@ func bootID() string {
 }
 
 func (g *guard) save() {
-	b, err := json.Marshal(saved{bootID(), g.sign, g.mark, g.forked, g.config, g.report})
+	b, err := json.Marshal(saved{bootID(), g.sign, g.mark, g.forked, g.settings(), g.report})
 	if err == nil {
 		err = os.WriteFile(memo+".new", b, 0o600)
 	}
@@ -98,7 +98,12 @@ func (g *guard) recall() {
 		}
 		return
 	}
-	g.sign, g.mark, g.forked, g.config, g.report = was.Sign, was.Mark, was.Forked, was.Config, was.Report
+	g.sign, g.mark, g.forked, g.report = was.Sign, was.Mark, was.Forked, was.Report
+	g.configMu.Lock()
+	if !g.given {
+		g.config = was.Config
+	}
+	g.configMu.Unlock()
 	g.note("the agent ended, and was started again")
 	switch {
 	case g.carried():
@@ -155,7 +160,7 @@ func (g *guard) settle() {
 	log.Print(strings.Join(slices.Concat([]string{g.report.State}, g.report.Refusals, g.report.Warnings), "; "))
 	if g.forked && g.report.State == "refused" {
 		tellOwner("forkaudit: this copy does not run: " + strings.Join(g.report.Refusals, "; ") + "\n")
-		if g.config.Refused == "end" {
+		if g.settings().Refused == "end" {
 			if err := end(); err != nil {
 				g.refuse("the application cannot be ended: %v", err)
 			} else {

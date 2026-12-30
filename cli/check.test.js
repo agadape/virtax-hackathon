@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { compare, values } from "./compare.js";
 import { within } from "./guard.js";
 import { subject } from "./programs.js";
@@ -35,9 +40,10 @@ test("an answer is JSON or words", () => {
   assert.equal(values('0{"sid":"IUeNPpLy_ltV1dGxAAAA","upgrades":["websocket"]}').get("after sid"), "IUeNPpLy_ltV1dGxAAAA");
 });
 
-test("a plain runtime image needs no question, any other does", () => {
+test("a plain runtime image is given a program, any other is asked at its ports", () => {
   assert.match(subject("docker.io/library/node:22-alpine").env.PROGRAM, /randomUUID/);
-  assert.throws(() => subject("my/shop:1"), /--ask/);
+  assert.deepEqual(subject("my/shop:1", { command: "x" }), { image: "docker.io/my/shop:1", command: ["sh", "-c", "x"] });
+  assert.deepEqual(subject("mysql:8.4", { ports: true }), { image: "docker.io/library/mysql:8.4", env: { MYSQL_ALLOW_EMPTY_PASSWORD: "1" } });
   assert.deepEqual(subject("my/shop:1", { ask: "true" }), { image: "docker.io/my/shop:1", ask: "true" });
 });
 
@@ -46,7 +52,7 @@ test("a popular program is known by its image, unless a question is given", () =
   assert.equal(subject("ghcr.io/etherpad/etherpad:3").env, undefined);
   assert.deepEqual(subject("mysql:8.4").env, { MYSQL_ALLOW_EMPTY_PASSWORD: "1" });
   assert.equal(subject("redis", { ask: "true" }).ask, "true");
-  assert.throws(() => subject("my/redis-commander:1"), /--ask/);
+  assert.equal(subject("my/redis-commander:1").ask, undefined);
 });
 
 test("short names of images are those of Docker's Hub", () => {
@@ -70,4 +76,19 @@ test("the table has a line for each value, and what the agent said", () => {
 test("what does not end is given up, and said", async () => {
   await assert.rejects(within(0.01, "to start a machine", new Promise(() => {})), /to start a machine took longer than 0.01 seconds/);
   assert.equal(await within(5, "it", Promise.resolve(7)), 7);
+});
+
+test("what is kept of a check can be compared again", () => {
+  const answers = (...ids) => ids.map((id) => ({ id })), old = answers("aaaaaaaa1"), afresh = answers("dddddddd1");
+  const alone = { state: "alone", values: { id: { verdict: "copied" } }, answers: { before: old, source: answers("bbbbbbbb1", "cccccccc1"), copies: [answers("bbbbbbbb1", "eeeeeeee1")], afresh } };
+  const guarded = { state: "protected", values: { id: { verdict: "own" } }, answers: { before: old, source: answers("bbbbbbbb1"), copies: [answers("ffffffff1")], afresh } };
+  const verify = (found) => {
+    const file = join(mkdtempSync(join(tmpdir(), "kept-")), "one.jsonl");
+    writeFileSync(file, `${JSON.stringify({ image: "x", ...found })}\n`);
+    return spawnSync(process.execPath, [fileURLToPath(new URL("../evidence/verify.mjs", import.meta.url)), file], { encoding: "utf8" });
+  };
+  const right = verify({ alone, guarded });
+  assert.match(right.stdout, /virtax alone 1 of 3 values were copied, with forkaudit 0 of 2/);
+  assert.equal(right.status, 0);
+  assert.equal(verify({ alone, guarded: { ...guarded, answers: alone.answers } }).status, 1);
 });

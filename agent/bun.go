@@ -10,11 +10,7 @@ import (
 
 // Bun has three generators that make secrets, and since 1.5.0 each proves itself.
 //
-// BoringSSL has one for each thread. What it encrypts with is AES with a key of 256
-// bits, as 15 keys that follow from the first two. It remembers which fork it was
-// seeded in, and reseeds when that is another.
-//
-// From that Bun keeps 2048 bytes ready, for UUIDs and small requests. What it gave out
+// Its BoringSSL has one for each thread. From that Bun keeps 2048 bytes ready, for UUIDs and small requests. What it gave out
 // it makes zero, and it counts how much that is.
 //
 // WebKit has an RC4, whose state is all 256 bytes in some order, and how much it may
@@ -23,11 +19,9 @@ import (
 // Nothing tells whether a thread is making a key, for Bun does not name its functions.
 // So there must be none at work.
 const (
-	kindBoring = "bun-boringssl"
-	kindStore  = "bun-store"
-	kindRC4    = "bun-rc4"
+	kindStore = "bun-store"
+	kindRC4   = "bun-rc4"
 
-	aesWords  = 60 // of 4 bytes, for 256 bits
 	storeSize = 2048
 	storeSure = 64 // bytes that are left, from which on they show that they are random
 	rc4Most   = 1600000
@@ -48,58 +42,6 @@ func bunIn(whole []byte) string {
 		}
 	}
 	return ""
-}
-
-// aesBox is what AES puts for each byte: its inverse, turned four times.
-var aesBox = func() (box [256]byte) {
-	p, q := byte(1), byte(1)
-	for {
-		p ^= p<<1 ^ p>>7*0x1B // times 3
-		q ^= q << 1           // and divided by 3
-		q ^= q << 2
-		q ^= q << 4
-		q ^= q >> 7 * 0x09
-		box[p] = q ^ bits.RotateLeft8(q, 1) ^ bits.RotateLeft8(q, 2) ^ bits.RotateLeft8(q, 3) ^ bits.RotateLeft8(q, 4) ^ 0x63
-		if p == 1 {
-			box[0] = 0x63
-			return
-		}
-	}
-}()
-
-// aesKeys are all that follow from a key of 256 bits.
-func aesKeys(key []byte) []byte {
-	all := slices.Clone(key)
-	for i, round := 8, byte(1); i < aesWords; i++ {
-		t := slices.Clone(all[4*i-4:])
-		if i%8 == 0 {
-			t = []byte{aesBox[t[1]] ^ round, aesBox[t[2]], aesBox[t[3]], aesBox[t[0]]}
-			round <<= 1
-		} else if i%8 == 4 {
-			t = []byte{aesBox[t[0]], aesBox[t[1]], aesBox[t[2]], aesBox[t[3]]}
-		}
-		for j := range t {
-			all = append(all, t[j]^all[4*(i-8)+j])
-		}
-	}
-	return all
-}
-
-// boringAt is BoringSSL's that has in this word how many rounds it encrypts in, or
-// whether one there was taking a new key. After that come the two functions it
-// encrypts with, a counter of 16 bytes, how often it gave since it was seeded, whether
-// it takes seeds of any length, the fork, and how often again.
-func (p *process) boringAt(w []uint64, i int, at uint64) (t target, ok, making bool) {
-	if rounds := uint32(w[i]); rounds != 13 && rounds != 14 || i < aesWords/2 || i+8 >= len(w) ||
-		!p.code.has(w[i+1]) || !p.code.has(w[i+2]) || w[i+5] > 1<<32 || uint32(w[i+6]) > 1 || uint32(w[i+8]) > 4096 {
-		return
-	}
-	keys := bytesOf(w[i-aesWords/2 : i])
-	if !bytes.Equal(aesKeys(keys[:32]), keys) {
-		return t, false, true
-	}
-	fork := at + 7*8
-	return target{kind: kindBoring, pid: p.pid, at: fork, of: fork, state: at, old: bytesOf(w[i-aesWords/2 : i+8])}, true, false
 }
 
 // isStore is whether 2048 bytes are zero as far as they are given out, and random from
@@ -222,8 +164,6 @@ func (p *process) rc4() (found []target, err error) {
 func (p *process) freshBun(t target) ([]byte, error) {
 	from, n := t.of, len(t.old)
 	switch t.kind {
-	case kindBoring:
-		from = t.state - aesWords/2*8
 	case kindStore:
 		if used, err := p.read(t.state, 8); err != nil || !bytes.Equal(used, t.old[:8]) {
 			return nil, errChanged
@@ -236,11 +176,5 @@ func (p *process) freshBun(t target) ([]byte, error) {
 	if now, err := p.read(from, n); err != nil || !bytes.Equal(now, t.old) {
 		return nil, errChanged
 	}
-	if t.kind == kindRC4 {
-		return make([]byte, 4), nil // it may give nothing before it takes new randomness
-	}
-	// Another than any that was here, for this may be the copy of a copy.
-	fork := fresh(8)
-	fork[7] |= 0x80
-	return fork, nil
+	return make([]byte, 4), nil // WebKit's may give nothing before it takes new randomness
 }

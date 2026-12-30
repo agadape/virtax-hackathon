@@ -139,7 +139,7 @@ func TestKept(t *testing.T) {
 		put(number, c.number)
 		p.mem.WriteAt([]byte("request_id"), name)
 		put(table+800, 10, name, 0, code+128)
-		k := keeping{keepers[c.keeper], span{code + 128, code + 300}, span{table, table + 65536}}
+		k := keeping{keeper: keepers[c.keeper], code: span{code + 128, code + 300}, variables: span{table, table + 65536}}
 		putCode(p, code+128, c.refers...)
 		found, sure := p.kept(k)
 		if (found != nil) != c.found || sure != c.sure || found != nil && found.at != state {
@@ -160,6 +160,62 @@ func TestKept(t *testing.T) {
 		}
 		if after, _ := p.words(number, 1); after[0] != c.number || k.state < 64 && now[k.state/8] != 0 {
 			t.Error(c.what, "wrote next to it")
+		}
+		if err := p.repair(*found); err != errChanged {
+			t.Error(c.what, "wrote what it did not find: ", err)
+		}
+	}
+}
+
+// TestKeptPHP has the two numbers where each PHP has them.
+func TestKeptPHP(t *testing.T) {
+	const code, table, heap = 1<<20 + 4096, 2<<20 + 4096, 2<<20 + 65536
+	const state = 5 | 7<<32
+	for _, c := range []struct {
+		what        string
+		long        uint64            // of its variable
+		words       map[uint64]uint64 // what is where
+		refers      []uint64
+		at          uint64
+		found, sure bool
+	}{
+		{"8.1", 0, map[uint64]uint64{table: state, table + 8: 1}, []uint64{table + 8, table, table + 4}, table, true, true},
+		{"8.1 with the other variable of this name", 4, map[uint64]uint64{table: state, table + 8: 1}, []uint64{table + 8, table, table + 4}, table, true, true},
+		{"8.1 before its first", 0, nil, []uint64{table + 8, table, table + 4}, 0, false, true},
+		{"8.1 of another shape", 0, map[uint64]uint64{table: state, table + 8: 1}, []uint64{table + 8, table}, 0, false, false},
+		{"8.1 with numbers that are too big", 0, map[uint64]uint64{table: 5 | phpSecond<<32, table + 8: 1}, []uint64{table + 8, table, table + 4}, 0, false, false},
+		{"8.3", 32, map[uint64]uint64{table: heap, table + 8: 1, heap: 8, heap + 8: heap + 64, heap + 64: state}, nil, heap + 64, true, true},
+		{"8.3 between two requests", 32, map[uint64]uint64{table: heap, heap: 8, heap + 8: heap + 64, heap + 64: state}, nil, 0, false, true},
+		{"8.3 without a pointer", 32, map[uint64]uint64{table + 8: 1}, nil, 0, false, false},
+		{"8.5", 2536, map[uint64]uint64{table: 1 | 1<<8, table + 24: state}, nil, table + 24, true, true},
+		{"8.5 between two requests", 2536, map[uint64]uint64{table: 1 << 8, table + 24: state}, nil, 0, false, true},
+		{"8.5 with 0 for a number", 2536, map[uint64]uint64{table: 1, table + 24: 7 << 32}, nil, 0, false, false},
+		{"one that is still to come", 64, map[uint64]uint64{table: 1, table + 24: state}, nil, 0, false, false},
+	} {
+		p, put := memory(t)
+		p.code, p.writable = spans{{code, code + 4096}}, spans{{2 << 20, 3 << 20}}
+		for at, v := range c.words {
+			put(at, v)
+		}
+		putCode(p, code+128, c.refers...)
+		k := keeping{keeper: keepers[3], code: span{code + 128, code + 300}, variables: span{table, table + 4096}}
+		if c.long > 0 {
+			k.table = span{table, table + c.long}
+		}
+		found, sure := p.kept(k)
+		if (found != nil) != c.found || sure != c.sure || found != nil && found.at != c.at {
+			t.Error(c.what, found, sure)
+			continue
+		}
+		if found == nil {
+			continue
+		}
+		next, _ := p.words(c.at+8, 1)
+		if err := p.repair(*found); err != nil {
+			t.Error(c.what, err)
+		}
+		if now, _ := p.words(c.at, 2); now[0] == state || !isPHP(now[0]) || now[1] != next[0] {
+			t.Errorf("%s: %x", c.what, now)
 		}
 		if err := p.repair(*found); err != errChanged {
 			t.Error(c.what, "wrote what it did not find: ", err)

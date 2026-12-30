@@ -10,6 +10,7 @@ import (
 	second "math/rand/v2"
 	"os"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"time"
 	"unsafe"
@@ -55,6 +56,49 @@ func brief() {
 	}
 }
 
+// parts takes bytes, so that some of a number is left most of the time.
+func parts(from *old.Rand, ticks *os.File) {
+	for turn := 0; ; turn++ {
+		var some [17]byte
+		from.Read(some[:])
+		fmt.Fprintf(ticks, "go-read.begins %d %d\ngo-read.value %x %d\n", time.Now().UnixMilli(), turn, some, turn)
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+// reuse gives up many generators, and puts other things where they were, of which
+// it knows what they must be.
+func reuse(ticks *os.File) {
+	text := func(i, long int) string { return strings.Repeat(fmt.Sprintf("%d is here. ", i), long/8+1)[:long] }
+	for turn := 0; ; turn++ {
+		for range 600 {
+			given = old.NewSource(int64(second.Uint64()))
+			given.Int63()
+		}
+		given = nil
+		runtime.GC()
+		var things [][]byte
+		for i := range 400 {
+			things = append(things, []byte(text(i, []int{16, 40, 100, 500, 2000, 9000}[i%6])))
+			if i%50 == 0 {
+				runtime.GC()
+			}
+		}
+		for range 20 {
+			time.Sleep(20 * time.Millisecond)
+			said := "whole"
+			for i, thing := range things {
+				if string(thing) != text(i, len(thing)) {
+					said = "broken"
+				}
+			}
+			fmt.Fprintf(ticks, "go-reuse.begins %d %d\ngo-reuse.data %s %d\n", time.Now().UnixMilli(), turn, said, turn)
+		}
+	}
+}
+
+var given old.Source // so that each is in the memory for all, and not on a stack
+
 func main() {
 	ticks, err := os.OpenFile("/tmp/ticks", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0666)
 	if err != nil {
@@ -71,5 +115,7 @@ func main() {
 		go busy(fmt.Sprintf("go-%d", i), r, one, ticks)
 	}
 	go brief()
+	go reuse(ticks)
+	go parts(old.New(old.NewSource(int64(seed[1])<<32|time.Now().UnixNano())), ticks)
 	select {}
 }

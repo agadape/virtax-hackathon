@@ -35,16 +35,18 @@ func (s spans) has(a uint64) bool { _, ok := s.of(a); return ok }
 
 // nature is what the files that a process runs tell of it, whatever it does.
 type nature struct {
-	node    bool  // it runs a Node that the agent knows
-	keys    spans // code: OpenSSL's functions that make keys
-	unnamed spans // code: files with an OpenSSL in them that do not name those
-	rust    bool  // some of its code is Rust's
-	mixers  spans // code: the functions there that are ChaCha, or like it
-	golang  spans // code: the functions that make the next numbers of Go's generators
-	numpy   spans // code: the files of numpy's that have one of its newer generators each
-	pcg     spans // code: and those of them that are PCG64
-	bun     bool  // it runs a Bun that the agent knows
-	java    *hotspot
+	node     bool  // it runs a Node that the agent knows
+	keys     spans // code: OpenSSL's functions that make keys
+	unnamed  spans // code: files with an OpenSSL in them that do not name those
+	rust     bool  // some of its code is Rust's
+	mixers   spans // code: the functions there that are ChaCha, or like it
+	golang   spans // code: the functions that make the next numbers of Go's generators
+	numpy    spans // code: the files of numpy's that have one of its newer generators each
+	pcg      spans // code: and those of them that are PCG64
+	bun      bool  // it runs a Bun that the agent knows
+	boring   bool  // some of its code is a BoringSSL's
+	java     *hotspot
+	chromium bool // some of its code is V8, with all objects in a cage
 }
 
 type process struct {
@@ -62,18 +64,22 @@ type process struct {
 	keeps      []keeping
 	cLibraries []cLibrary
 	doubts     []error
-	javascript bool     // it has V8's Math.random
-	unseeded   bool     // what seeds that in every isolate was not found for sure
-	making     string   // what it was making when it was stopped
-	chacha     bool     // it was making the next bytes of SQLite's ChaCha20
-	refilling  bool     // a generator was making its next numbers, and so was not found
-	otherNumpy bool     // it has one of numpy's that is no PCG64
-	twister    bool     // some of its code may be that of a Mersenne Twister
-	twisted    []string // files that take randomness for nothing else, as far as one sees
-	strangers  []string // variables that may be a library's, with random bytes it keeps ready
-	static     bool     // it brings all its code, and nothing shows what that does
-	unread     []string // files it runs code from that cannot be read
-	unknown    []string // and those that take randomness, of which the agent does not know what they do with it
+	javascript bool         // it has V8's Math.random
+	unseeded   bool         // what seeds that in every isolate was not found for sure
+	making     string       // what it was making when it was stopped
+	chacha     bool         // it was making the next bytes of SQLite's ChaCha20
+	encrypts   bool         // a BoringSSL was making random bytes, and so its generator was not found
+	idle       bool         // none of its threads computed anything when it was stopped
+	refilling  bool         // a generator was making its next numbers, and so was not found
+	otherNumpy bool         // it has one of numpy's that is no PCG64
+	twister    bool         // some of its code may be that of a Mersenne Twister
+	twisted    []string     // files that take randomness for nothing else, as far as one sees
+	strangers  []string     // variables that may be a library's, with random bytes it keeps ready
+	static     bool         // it brings all its code, and nothing shows what that does
+	doubted    atomic.Bool  // it may have a Random of Java's whose state is not where it was
+	playing    atomic.Int64 // how many of Java's generators for play it has
+	unread     []string     // files it runs code from that cannot be read
+	unknown    []string     // and those that take randomness, of which the agent does not know what they do with it
 }
 
 // errEnded is of a process that only waits for its parent to ask how it ended.

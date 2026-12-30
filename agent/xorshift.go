@@ -89,13 +89,21 @@ func numbers(f form) (store, state []byte) {
 // base::RandomNumberGenerator that every isolate has: a seed, and the state that
 // follows from it. A copy has that too.
 func seedState(seed uint64) (s0, s1 uint64) {
-	mix := func(h uint64) uint64 { // MurmurHash3
-		h = (h ^ h>>33) * 0xFF51AFD7ED558CCD
-		h = (h ^ h>>33) * 0xC4CEB9FE1A85EC53
-		return h ^ h>>33
-	}
 	s0 = mix(seed)
 	return s0, mix(^s0)
+}
+
+func mix(h uint64) uint64 { // MurmurHash3
+	h = (h ^ h>>33) * 0xFF51AFD7ED558CCD
+	h = (h ^ h>>33) * 0xC4CEB9FE1A85EC53
+	return h ^ h>>33
+}
+
+// unmix is what mix makes this of.
+func unmix(h uint64) uint64 {
+	h = (h ^ h>>33) * inverse(0xC4CEB9FE1A85EC53)
+	h = (h ^ h>>33) * inverse(0xFF51AFD7ED558CCD)
+	return h ^ h>>33
 }
 
 // maySeed is whether three words look like such a generator: the last two are

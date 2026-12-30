@@ -263,7 +263,11 @@ func makersIn(whole []byte) (found []maker) {
 		minor, _ := strconv.Atoi(string(m[2]))
 		add(m[0][:len(m[0])-1], string(m[1]) == "3" || string(m[1]) == "4" && minor <= 1)
 	}
-	if m := first("OpenSSL ", cousinText); m != nil {
+	boring := len(found) == 0 && isBoring(whole)
+	if boring {
+		add([]byte("BoringSSL"), true)
+	}
+	if m := first("OpenSSL ", cousinText); m != nil && !(boring && string(m[1]) == "BoringSSL") {
 		add(m[1], false)
 	}
 	if m := first("LibreSSL ", libreText); m != nil {
@@ -314,8 +318,8 @@ var makersNamed = []struct {
 	{regexp.MustCompile(`/mongo[ds]$`), maker{"MongoDB's SecureRandom", secret}},
 	{regexp.MustCompile(`/numpy/random/`), maker{"numpy's random", repaired}},
 	{regexp.MustCompile(`/libruby[.-]|/ruby[\d.]*$`), maker{"Ruby's Random", repaired}},
-	{regexp.MustCompile(`/(lib)?php[\d.]*(-fpm|-cgi|\.so)?$`), maker{"PHP's lcg_value()", playful}},
 	{regexp.MustCompile(`/beam\.smp$`), maker{"Erlang's rand", playful}},
+	{regexp.MustCompile(`/libcoreclr\.so$`), maker{".NET's Random", playful}},
 	{python, maker{"Python's random", repaired}},
 	{regexp.MustCompile(`/(lib)?python3\.\d+t`), maker{"the random of a Python without its lock", playful}},
 }
@@ -339,11 +343,15 @@ const aTwister = "a Mersenne Twister" // as a sign
 var twisters = [][]uint32{{0x9908B0DF, 0x9D2C5680, 0xEFC60000}, {0xA96619E9, 0xB5026F5A}}
 
 // understood are files that take randomness, and either keep nothing of it that
-// a copy could give again or keep what the agent finds.
-var understood = regexp.MustCompile(`/(ld-(musl|linux)[\w.-]*|libc\.(so\.6|musl-[\w.-]+)|libc-2[\d.]+\.so|lib(resolv|crypt|curl(-gnutls)?|systemd|udev|pam|audit|stdc\+\+|c\+\+|crypto|ssl|uuid|expat|gmp)\.so[\w.]*|redistimeseries\.so|mysqld|mariadbd)$|/python3\.\d+/lib-dynload/|/cryptography/hazmat/bindings/_rust`)
+// a copy could give again or keep what the agent finds. Of the libraries each asks the
+// kernel anew every time, or the C library's rand(), by its source.
+var understood = regexp.MustCompile(`/(ld-(musl|linux)[\w.-]*|libc\.(so\.6|musl-[\w.-]+)|libc-2[\d.]+\.so|lib(resolv|crypt|curl(-gnutls)?|systemd|udev|pam|audit|stdc\+\+|c\+\+|crypto|ssl|uuid|expat|gmp|sodium|zip|rtmp|nspr4|dbus-1|Xdmcp|mount|blkid|m|System\.Native|coreclr|boost_filesystem[\w-]*)\.so[\w.]*|redistimeseries\.so|mysqld|mariadbd)$|/python3\.\d+/lib-dynload/|/cryptography/hazmat/bindings/_rust`)
 
 // libapr keeps a generator for Apache's web server. Tomcat uses it only to connect.
 var libapr = regexp.MustCompile(`/libapr-1\.so`)
+
+// glib has a Mersenne Twister of its own, which is found in whichever way it was seeded.
+var glib = regexp.MustCompile(`/libglib-2\.0\.so`)
 
 // starting are libraries that set variables of their own before they take any
 // randomness. Many programs bring them along and never use them.
@@ -366,6 +374,7 @@ type library struct {
 	rust      bool
 	bun       string // the version of a Bun that the agent knows
 	twister   bool   // it has the numbers of a Mersenne Twister in it
+	v8        bool
 	golang    span   // in Go's: the function that makes the next numbers of its generators
 	mixers    []span // in Rust's: the functions that are ChaCha, or like it
 }
@@ -401,6 +410,9 @@ func (g *guard) makers(p *process) (all []maker) {
 			p.unread = append(p.unread, file)
 			continue
 		}
+		if hollow(path) { // what .NET writes the code into that it makes
+			continue
+		}
 		key := fmt.Sprint(file, info.Size(), info.ModTime().UnixNano())
 		g.libraryMu.Lock()
 		found, known := g.libraries[key]
@@ -422,7 +434,7 @@ func (g *guard) makers(p *process) (all []maker) {
 		}
 		switch {
 		case bun.MatchString(file) && found.bun != "": // its BoringSSL is known too
-			p.bun = true
+			p.bun, p.boring = true, true
 			all = append(all, maker{"Bun " + found.bun, repaired}, maker{"Bun's Math.random", playful})
 			for _, m := range found.makers { // it says that it is a Node, for what asks for one
 				if m.name != "BoringSSL" && !strings.HasPrefix(m.name, "Node ") {
@@ -433,7 +445,17 @@ func (g *guard) makers(p *process) (all []maker) {
 		case bun.MatchString(file):
 			all = append(all, maker{"Bun", secret})
 		}
-		all = append(all, found.makers...)
+		named := len(all) > from // and then it is that one's
+		for _, m := range found.makers {
+			if m.name == "BoringSSL" && named && m.is == repaired {
+				continue
+			}
+			if m.name == "BoringSSL" && m.is == repaired {
+				p.boring = true
+				p.unnamed = append(p.unnamed, p.code[i])
+			}
+			all = append(all, m)
+		}
 		if java.MatchString(file) && p.java == nil {
 			told, err := p.javaTold(in(found.functions[tables[0]]).from, in(found.functions[tables[1]]).from)
 			if err != nil {
@@ -442,7 +464,10 @@ func (g *guard) makers(p *process) (all []maker) {
 			}
 			p.java = told
 			p.unknown = append(p.unknown, told.foreign...)
-			all = append(all, maker{"Java " + told.version, repaired}, maker{"what Java keeps in Random, Math.random and ThreadLocalRandom", playful})
+			all = append(all, maker{"Java " + told.version, repaired})
+			if told.plays == nil {
+				all = append(all, maker{"what Java keeps in Random, Math.random and ThreadLocalRandom", playful})
+			}
 		}
 		for _, name := range makesKeys {
 			if keys := in(found.functions[name]); keys.to > keys.from && p.code[i].has(keys.from) {
@@ -456,6 +481,7 @@ func (g *guard) makers(p *process) (all []maker) {
 			p.unnamed = append(p.unnamed, p.code[i])
 		}
 		p.rust = p.rust || found.rust
+		p.chromium = p.chromium || found.v8 && !slices.ContainsFunc(found.makers, func(m maker) bool { return strings.HasPrefix(m.name, "Node ") })
 		for _, s := range found.mixers {
 			p.mixers = append(p.mixers, in(s))
 		}
@@ -468,13 +494,19 @@ func (g *guard) makers(p *process) (all []maker) {
 				p.pcg = append(p.pcg, p.code[i])
 			}
 		}
-		clear := understood.MatchString(file) || quiet.MatchString(file) || inJava && libapr.MatchString(file) ||
+		clear := understood.MatchString(file) || quiet.MatchString(file) || inJava && libapr.MatchString(file) || found.twister && glib.MatchString(file) ||
 			!found.rust && slices.ContainsFunc(all[from:], func(m maker) bool { return !isOpenSSL(m) })
 		for _, k := range keepers {
 			if code := in(found.functions[k.named]); k.file.MatchString(file) {
 				clear = true
 				if code.to > code.from && p.code[i].has(code.from) {
-					p.keeps = append(p.keeps, keeping{k, code, in(found.variables)})
+					keeps := keeping{keeper: k, code: code, variables: in(found.variables)}
+					if table := found.functions[phpTable]; table.to > 0 {
+						keeps.table = in(table)
+					}
+					p.keeps = append(p.keeps, keeps)
+				} else if k.kind == kindPHP && (code.to == code.from || !p.code.has(code.from)) { // a PHP with threads, or all in one file
+					all = append(all, maker{"PHP's lcg_value()", playful})
 				}
 			}
 		}
@@ -494,12 +526,30 @@ func (g *guard) makers(p *process) (all []maker) {
 	return
 }
 
+// mostFile is the size of the longest file the agent looks into.
+const mostFile = 4 << 30
+
+// hollow is whether a file is in memory and most of it was never written. .NET makes
+// one as long as all of the memory there is. Each page of it that is read is there from
+// then on, so whoever reads it whole takes the memory from everyone.
+func hollow(path string) bool {
+	var on syscall.Statfs_t
+	var file syscall.Stat_t
+	if syscall.Statfs(path, &on) != nil || syscall.Stat(path, &file) != nil {
+		return false
+	}
+	return on.Type == 0x01021994 && file.Blocks*512 < file.Size/2
+}
+
 func readLibrary(path string, size int64) (l library, err error) {
 	f, err := os.Open(path)
 	if err != nil || size == 0 {
 		return l, err
 	}
 	defer f.Close()
+	if size > mostFile {
+		return l, errors.New("it is too long")
+	}
 	whole, err := syscall.Mmap(int(f.Fd()), 0, int(size), syscall.PROT_READ, syscall.MAP_PRIVATE)
 	if err != nil {
 		return l, err
@@ -543,6 +593,7 @@ func readLibrary(path string, size int64) (l library, err error) {
 			l.takes = sign
 		}
 	}
+	l.v8 = bytes.Contains(whole, []byte("Cannot create a handle without a HandleScope"))
 	if l.twister = isTwister(whole); l.takes == "" && l.twister {
 		l.takes = aTwister
 	}

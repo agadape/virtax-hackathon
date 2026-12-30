@@ -74,3 +74,20 @@ func TestScan(t *testing.T) {
 		syscall.Munmap(mapped)
 	}
 }
+
+func TestAbandoned(t *testing.T) {
+	for _, c := range []struct {
+		threads []thread
+		looks   int
+		want    bool
+	}{
+		{[]thread{{id: 1}, {id: 2}}, 5, true},
+		{[]thread{{id: 1}, {id: 2}}, 4, false},
+		{[]thread{{id: 1}, {id: 2, computing: true}}, 129, false},
+	} {
+		p := &process{pid: os.Getpid()}
+		if p.uses(c.threads, nil); p.abandoned(c.looks) != c.want {
+			t.Error(c)
+		}
+	}
+}

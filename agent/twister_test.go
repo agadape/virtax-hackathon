@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"math/bits"
 	"math/rand/v2"
 	"os"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -20,6 +22,27 @@ func newTwister(t twister, seed uint64) []uint64 {
 		x = append(x, (t.seed*(x[i-1]^x[i-1]>>(t.bits-2))+uint64(i))&mask)
 	}
 	return x
+}
+
+// byMany is a table that several numbers make, as init_by_array does.
+func byMany(key ...uint32) (x []uint64) {
+	x = newTwister(twister32, 19650218)
+	i, j := 1, 0
+	turn := func(by uint32, add func() uint32) {
+		x[i] = uint64((uint32(x[i]) ^ uint32(x[i-1]^x[i-1]>>30)*by) + add())
+		if i++; i == 624 {
+			x[0], i = x[623], 1
+		}
+	}
+	for range 624 {
+		turn(1664525, func() uint32 { return key[j] + uint32(j) })
+		j = (j + 1) % len(key)
+	}
+	for range 623 {
+		turn(1566083941, func() uint32 { return -uint32(i) })
+	}
+	x[0] = 1 << 31
+	return
 }
 
 // anew makes the first words of the next table, as many as it is told.
@@ -97,6 +120,33 @@ func TestTwisterNumbers(t *testing.T) {
 	}
 }
 
+// What its authors say that the first of the one seeded with these four must be.
+func TestTwisterSeeds(t *testing.T) {
+	x := byMany(0x123, 0x234, 0x345, 0x456)
+	twister32.anew(x, 1)
+	y := x[0]
+	y ^= y >> 11
+	y ^= y << 7 & 0x9D2C5680
+	y ^= y << 15 & 0xEFC60000
+	y ^= y >> 18
+	if y != 1067595299 {
+		t.Errorf("the first is %d", y)
+	}
+	for _, many := range []int{1, 2, 4, 5, 8, 300} {
+		key := make([]uint32, many)
+		for i := range key {
+			key[i] = rand.Uint32()
+		}
+		x := byMany(key...)
+		if !twister32.seeded(words(twister32.lie(x))) {
+			t.Errorf("%d numbers for a seed are not seen", many)
+		}
+		if x[400]++; twister32.seeded(words(twister32.lie(x))) {
+			t.Errorf("a table of %d numbers with a wrong word is taken", many)
+		}
+	}
+}
+
 // TestTwister puts them into memory of the test's own as each language does, also
 // between two blocks that are read one after the other.
 func TestTwister(t *testing.T) {
@@ -134,12 +184,22 @@ func TestTwister(t *testing.T) {
 			return append(append(twister32.lie(x), make([]byte, 8*flag)...), number(at+(624+plus-left)*4, left|flag<<32)...), 0
 		}
 	}
-	byArray := used(twister32, 1)
-	byArray[0] = 1 << 31
+	byArray := byMany(rand.Uint32(), rand.Uint32(), rand.Uint32(), rand.Uint32())
+	noSeed := used(twister32, 1)
+	noSeed[0] = 1 << 31
 	zeros := make([]uint64, 624)
 	random := make([]uint64, 624)
 	for i := range random {
 		random[i] = rand.Uint64()
+	}
+	pieces := make([]uint64, 312) // the free ones of Chromium's memory
+	for i := 0; i < len(pieces); i += 2 {
+		pieces[i] = bits.ReverseBytes64(uint64(1<<23 + rand.IntN(1<<22)*16&(1<<23-1)))
+		pieces[i+1] = ^pieces[i]
+	}
+	pieces[0], pieces[155], pieces[311] = pieces[0]&^(1<<63), pieces[155]&^(1<<63), pieces[311]&^(1<<63)
+	if !twister64.made(pieces, 311) {
+		t.Error("the list does not show what it is for")
 	}
 	for _, c := range []struct {
 		what          string
@@ -157,6 +217,8 @@ func TestTwister(t *testing.T) {
 		{"mt19937 with musl, and numpy", behind(twister32, used(twister32, 2), 1), true, false},
 		{"numpy that is making new words", behind(twister32, half(twister32, 226), 624), false, true},
 		{"numpy with more than one number for a seed", behind(twister32, byArray, 624), true, false},
+		{"numpy that the kernel seeded", behind(twister32, noSeed, 623), true, false},
+		{"words that begin like a new table", behind(twister32, noSeed, 624), false, false},
 		{"Ruby", pointed(used(twister32, 2), 100, 1, 0), true, false},
 		{"Ruby that gave nothing yet", pointed(byArray, 1, 1, 0), true, false},
 		{"Ruby that is making new words", pointed(half(twister32, 300), 624, 0, 0), false, true},
@@ -170,6 +232,7 @@ func TestTwister(t *testing.T) {
 		{"PHP 8.1, all given out", pointed(used(twister32, 2), 0, 0, 1), true, false},
 		{"PHP 8.4", func(uint64) ([]byte, int) { return append(number(200), twister32.lie(used(twister32, 1))...), 8 }, true, false},
 		{"another count", behind(twister64, used(twister64, 3), 313), false, false},
+		{"a list of free pieces of memory", behind(twister64, pieces, 17), false, false},
 		{"zeros", behind(twister64, zeros[:312], 17), false, false},
 		{"zeros of 32 bits", behind(twister32, zeros, 624), false, false},
 		{"random words", behind(twister64, random[:312], 312), false, false},
@@ -181,6 +244,9 @@ func TestTwister(t *testing.T) {
 			whole, begins := c.make(region + uint64(start))
 			copy(mapped[start:], whole)
 			p := &process{pid: os.Getpid(), mem: mem, writable: spans{{region, region + size}}, twister: true}
+			if strings.HasPrefix(c.what, "numpy") {
+				p.numpy = spans{{8, 16}}
+			}
 			found, _, err := p.scan()
 			if err != nil || len(found) > 1 || len(found) == 1 != c.found || p.refilling != c.making {
 				t.Errorf("%s, %d before a block's end: %d found, %v, %v", c.what, shift, len(found), p.refilling, err)

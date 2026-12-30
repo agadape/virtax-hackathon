@@ -7,3 +7,6 @@ agent/agent
 node_modules/
 cli/package-lock.json
 agent/*.test
+answers.jsonl
+survey.jsonl
+!evidence/*.jsonl

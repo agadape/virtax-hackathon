@@ -20,12 +20,16 @@ function full(image) {
   return rest.length && /[.:]|^localhost$/.test(first) ? image : `docker.io/${rest.length ? "" : "library/"}${image}`;
 }
 
-/** What to run and what to ask for an image: what is given, else what is known of it, else a program of ours. */
+/**
+ * What to run and what to ask for an image: what is given, else what is known of it, else
+ * a program of ours. Without `ask` in the answer there is nothing but its ports to ask.
+ */
 export function subject(image, given = {}) {
-  const { env, command, ask } = given.ask ? given : (popular.find((p) => p.image.test(image)) ?? {});
-  if (ask) return { image: full(image), ask, ...(command ? { command: ["sh", "-c", command] } : {}), ...(env ? { env } : {}) };
-  const runtime = runtimes.find((r) => r.image.test(image));
-  if (!runtime) throw new Error(`${image}: say with --ask what to ask it, such as 'wget -qO- 127.0.0.1:3000/login'`);
+  const known = given.ask || given.command ? given : popular.find((p) => p.image.test(image)), runtime = runtimes.find((r) => r.image.test(image));
+  if (known || given.ports || !runtime) {
+    const { command, ask } = known ?? {}, env = { ...known?.env, ...given.env };
+    return { image: full(image), ...(ask && !given.ports ? { ask } : {}), ...(command ? { command: ["sh", "-c", command] } : {}), ...(Object.keys(env).length ? { env } : {}) };
+  }
   const PROGRAM = readFileSync(new URL(`programs/${runtime.source}`, import.meta.url), "utf8");
   return { image: full(image), command: ["sh", "-c", runtime.run], env: { PROGRAM }, ask: runtime.ask };
 }

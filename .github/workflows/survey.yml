@@ -1,0 +1,31 @@
+# What the agent says of programs that many people run. Nothing is compared here:
+# census.yml and check.yml do that for some of them. The answers are in evidence/survey.jsonl.
+name: survey
+on:
+  workflow_dispatch:
+    inputs:
+      only: { description: "Images, by spaces", default: "" }
+permissions:
+  contents: read
+concurrency:
+  group: survey-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  survey:
+    strategy:
+      fail-fast: false
+      matrix:
+        images: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["ollama/ollama:latest n8nio/n8n:latest getmeili/meilisearch:latest","homeassistant/home-assistant:stable ghost:latest memcached:alpine","r-base:latest codercom/code-server:latest eclipse-mosquitto:2","quay.io/keycloak/keycloak:latest traefik:latest searxng/searxng:latest","elasticsearch:8.19.0 hashicorp/vault:latest ghcr.io/livebook-dev/livebook:latest","opensearchproject/opensearch:2 hashicorp/consul:latest chromedp/headless-shell:latest","jenkins/jenkins:lts adguard/adguardhome:latest zenika/alpine-chrome:latest","apache/kafka:latest prom/prometheus:latest mcr.microsoft.com/dotnet/samples:aspnetapp","cassandra:5 registry:3 denoland/deno:latest","neo4j:5 nats:latest elixir:1.19-alpine","metabase/metabase:latest cockroachdb/cockroach:latest perl:5","wordpress:latest influxdb:2 julia:1","nextcloud:latest clickhouse/clickhouse-server:latest","httpd:latest vaultwarden/server:latest","openresty/openresty:alpine qdrant/qdrant:latest"]') }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/virtax
+      - run: |
+          . ~/virtax/env
+          ln -s ../cli/node_modules test/node_modules
+          node test/survey.mjs survey.jsonl ${{ matrix.images }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "survey-${{ strategy.job-index }}", path: survey.jsonl }

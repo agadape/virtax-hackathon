@@ -25,9 +25,13 @@ jobs:
       - name: Check
         run: |
           . ~/virtax/env
-          node cli/forkaudit.js check ${{ matrix.images }} | tee told || true # what is copied is told, and fails nothing here
+          node cli/forkaudit.js check --keep answers.jsonl ${{ matrix.images }} | tee told || true # what is copied is told, and fails nothing here
           { echo '```'; cat told; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
           for image in ${{ matrix.images }}; do grep -q "^$image " told; done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "answers-${{ strategy.job-index }}", path: answers.jsonl }
 
   twins:
     runs-on: ubuntu-26.04

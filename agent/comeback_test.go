@@ -205,3 +205,43 @@ func TestHeld(t *testing.T) {
 		t.Error("it goes on: ", applicationPids())
 	})
 }
+
+// virtax tells the agent of a copy only if it takes its settings within five seconds,
+// and to look through the memory can take longer.
+func TestConfigure(t *testing.T) {
+	m := newMachine(t)
+	g := m.agent()
+	g.mu.Lock() // as while it looks
+	done := make(chan bool)
+	go func() { g.configure([]byte(`{"strict":true}`)); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		g.mu.Unlock()
+		t.Fatal("it waited until the agent had looked through the memory")
+	}
+	g.mu.Unlock()
+	<-done
+	if !g.settings().Strict {
+		t.Error("it was not taken")
+	}
+	kept := func() bool { b, _ := os.ReadFile(memo); return strings.Contains(string(b), `"strict":true`) }
+	for i := 0; i < 200 && !kept(); i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !kept() {
+		t.Error("it was not written down")
+	}
+	if g = m.agent(); !g.settings().Strict {
+		t.Error("the agent forgot it when it began again")
+	}
+	g = &guard{report: report{State: "idle"}, libraries: map[string]library{}}
+	g.mu.Lock()
+	g.configure(nil) // before it has recalled what was
+	g.recall()
+	g.mu.Unlock()
+	if g.settings().Strict {
+		t.Error("what was before counts for more than what is said now")
+	}
+	time.Sleep(100 * time.Millisecond) // until it is written down
+}

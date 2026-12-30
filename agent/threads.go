@@ -119,7 +119,7 @@ func (p *process) stands(t thread) (stack, places []uint64) {
 // that another moment is better, or sets p.making when nothing else will do. And
 // it marks the caches of Node's that a thread may be using.
 func (p *process) inUse(found []target) string {
-	if len(found)+len(p.keys)+len(p.unnamed)+len(p.mixers)+len(p.golang) == 0 && p.java == nil && !p.bun {
+	if len(found)+len(p.keys)+len(p.unnamed)+len(p.mixers)+len(p.golang) == 0 && p.java == nil && !p.boring {
 		return ""
 	}
 	threads, sure := p.threads()
@@ -129,7 +129,13 @@ func (p *process) inUse(found []target) string {
 	return p.uses(threads, found)
 }
 
+// abandoned is whether a generator that is in the middle of its next numbers will stay
+// so, for no thread computes anything, and it was let go on a few times. Go leaves such
+// things behind when it gives a goroutine a larger stack while that makes them there.
+func (p *process) abandoned(looks int) bool { return p.idle && looks >= 5 }
+
 func (p *process) uses(threads []thread, found []target) (use string) {
+	p.idle = !slices.ContainsFunc(threads, func(t thread) bool { return t.computing })
 	named := map[uint64]bool{} // the contexts of Node's crypto modules, and which a thread may be using
 	for _, t := range found {
 		if t.context != 0 && !t.ended {
@@ -165,7 +171,7 @@ func (p *process) uses(threads []thread, found []target) (use string) {
 			// any may be one: to wait once too often is better than to miss one.
 			p.making = "a key was being made"
 		case slices.ContainsFunc(places, p.unnamed.has):
-			use = "an OpenSSL was at work, maybe on a key,"
+			use = "an OpenSSL or a BoringSSL was at work, maybe on a key,"
 		case slices.ContainsFunc(places, p.mixers.has):
 			use = "random numbers of Rust's were being made"
 		}
@@ -204,7 +210,16 @@ func (p *process) uses(threads []thread, found []target) (use string) {
 	if !p.javaHolds(threads, stacks, found) {
 		use = "a thread did not say what it had in hand"
 	}
-	computing := slices.ContainsFunc(threads, func(t thread) bool { return t.computing })
+	if used, sure := p.playsUsed(threads, stacks, found); !sure {
+		use = "a thread did not say what it had in hand"
+	} else if used {
+		use = "random numbers of Java's were being made"
+	}
+	if used, sure := p.mathInHand(threads, stacks, found); !sure {
+		use = "a thread did not say what it had in hand"
+	} else if used {
+		use = "Math.random was making its next numbers"
+	}
 	for i, t := range found {
 		// Bytes that are on their way count from the first on as soon as they are there.
 		filling := !t.ended && p.isTrue(t.filling)
@@ -216,7 +231,7 @@ func (p *process) uses(threads []thread, found []target) (use string) {
 			use = "nanoid was making ids"
 		}
 		if t.kind == kindSocketIO { // an object may be in a register only
-			found[i].live = !t.ended && computing
+			found[i].live = !t.ended && !p.idle
 			if filling { // to where nobody can see them yet
 				use = "random bytes for socket.io's sessions were on their way"
 			}

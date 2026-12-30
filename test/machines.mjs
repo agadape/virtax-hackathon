@@ -29,6 +29,8 @@ const cases = [
   { name: "node26 starting", ...node("node:26-alpine", { SRC: startApp }) },
   { name: "node26 debian", ...node("node:26-slim") },
   { name: "node26 big buffer", ...node("node:26-alpine", { BIG: String(4 * 2 ** 30) }), memory: GiB(6) },
+  // After a snapshot the memory is slow to read, and to look through it takes longer than virtax waits.
+  { name: "node26 big buffer again", ...node("node:26-alpine", { BIG: String(4 * 2 ** 30) }), memory: GiB(6), cpus: 1, again: true },
   { name: "node26 big heap", ...node("node:26-alpine", { HEAP: "1000", NODE_OPTIONS: "--max-old-space-size=2500" }), memory: GiB(3) },
   { name: "node26 stranger", ...node("node:26-alpine", {}, STRANGER), states: ["partial"] },
   { name: "node26 stranger strict", ...node("node:26-alpine", {}, STRANGER), config: { strict: true }, states: ["refused"] },
@@ -46,14 +48,16 @@ const cases = [
   { name: "node20 long key", ...node("node:20-alpine", { SRC: keysApp, BITS: "16384" }), states: ["refused"] },
   { name: "node20 keys sync", ...node("node:20-alpine", { SRC: keysApp, SYNC: "1" }) },
   ...["alpine", "debian", "old"].map((on) => ({ name: `rust ${on}`, image: `${process.env.IP}:5000/rust-${on}:1`, command: keep("rust-random ticks"), env: {} })),
-  ...["8-jre", "17-jre-alpine", "25-jre-alpine"].map((java) => ({ name: `java ${java}`, image: `${process.env.IP}:5000/java-${java}:1`, command: keep("java -cp / Random ticks"), env: {}, states: ["partial"], kept: ["Math.random"] })),
+  ...["8-jre", "17-jre-alpine", "25-jre-alpine"].map((java) => ({ name: `java ${java}`, image: `${process.env.IP}:5000/java-${java}:1`, command: keep("java -cp / Random ticks"), env: {}, states: ["protected", "partial"], told: ["counts.nextLong", /one of Java's Random could be something else/] })),
+  ...["8.0", "10.0-alpine"].map((net) => ({ name: `dotnet ${net}`, image: `${process.env.IP}:5000/dotnet-${net}:1`, command: keep("dotnet /app/random.dll ticks"), env: {}, states: ["partial"] })),
   ...["go-stripped", "go-cgo"].map((name) => ({ name, image: `${process.env.IP}:5000/${name}:1`, command: keep("go-random ticks"), env: {} })),
   { name: "cpp", image: `${process.env.IP}:5000/cpp:1`, command: keep("cpp-twister"), env: {}, states: ["protected", "partial"] },
   ...["ruby:3.4-alpine", "ruby:4.0-slim"].map((image) => ({ name: image.replace(":", ""), image: from(image), command: keep('ruby -e "$SRC"'), env: { SRC: source("random.rb") } })),
-  ...["php:8.2-cli", "php:8.5-cli-alpine"].map((image) => ({ name: image.replace(":", ""), image: from(image), command: keep('php -r "$SRC"'), env: { SRC: source("random.php") }, states: ["partial"] })),
+  ...[["php:8.1-cli"], ["php:8.2-cli"], ["php:8.5-cli-alpine", "partial"]].map(([image, state = "protected"]) => ({ name: image.replace(":", ""), image: from(image), command: keep('php -r "$SRC"'), env: { SRC: source("random.php") }, states: [state] })),
   { name: "numpy", image: `${process.env.IP}:5000/python-numpy:1`, command: keep('python -c "$SRC"'), env: { SRC: source("random_numpy.py") } },
   { name: "ruby keep", image: from("ruby:3.4-alpine"), command: keep('ruby -e "$SRC"'), env: { SRC: source("random.rb") }, config: { keep: ["mersenne-twister"] }, kept: ["rand", "own", "bytes", "shuffle"] },
   ...[["1.5.0-alpine", {}], ["1.5.0-debian", { KEYS: "1" }], ["1.5.0-slim", { ALONE: "1", KEYS: "1" }]].map(([tag, env]) => ({ name: `bun ${tag}`, image: `docker.io/oven/bun:${tag}`, command: keep('bun -e "$SRC"'), env: { SRC: source("bun.js"), ...env }, states: ["partial"], kept: ["Math.random"] })),
+  ...[["160", "ghcr.io/puppeteer/puppeteer:latest", "/home/pptruser"], ["143", "mcr.microsoft.com/playwright:v1.57.0-noble", "/root"]].map(([version, image, HOME]) => ({ name: `chromium ${version}`, image, command: keep('node -e "$SRC"'), env: { SRC: source("chrome.js"), HOME, REST: "100" }, first: "page.", memory: GiB(3), states: ["partial"] })),
   { name: "python3.15", ...python("python:3.15-slim") },
   { name: "python3.14", ...python("python:3.14-alpine") },
   { name: "python3.14 late", ...python("python:3.14-alpine", LATE) },
@@ -77,13 +81,14 @@ async function test(t, say, made) {
   const problems = [], late = Boolean(t.env.LATE), states = t.states ?? ["protected"];
   const source = await start(client, {
     name: t.name, from: await client.image.oci(t.image), command: t.command, env: t.env, devices: devices(),
-    ...(t.memory ? { memory: t.memory } : {}), ...(t.whenItEnds ? { whenItEnds: t.whenItEnds } : {}), services: t.agent === false ? [] : [{ service: "forkaudit", config: t.config ?? {} }],
+    ...(t.memory ? { memory: t.memory } : {}), ...(t.cpus ? { cpus: t.cpus } : {}), ...(t.whenItEnds ? { whenItEnds: t.whenItEnds } : {}), services: t.agent === false ? [] : [{ service: "forkaudit", config: t.config ?? {} }],
   });
   made.push(source);
   await sleep(8000);
   // With much memory it takes a while to fill it, and only then the main thread begins.
-  for (let i = 0; (t.memory || t.first) && i < 90 && !(await lines(source)).some((l) => l.startsWith("main.")); i++) await sleep(1000);
+  for (let i = 0; (t.memory || t.first) && i < 90 && !(await lines(source)).some((l) => l.startsWith(t.first ?? "main.")); i++) await sleep(1000);
 
+  if (t.again) { await client.point.remove(await client.machine.capture(source, {}, { wait: true })); await sleep(5000); }
   const point = await client.machine.capture(source, {}, { wait: true });
   let heldAt = 0;
   if (t.agent !== false) {
@@ -94,6 +99,7 @@ async function test(t, say, made) {
   }
   const forks = [];
   for (let i = 0; i < 3; i++) { const f = await fork(client, point, { name: `${t.name} ${i}`, devices: devices() }); forks.push(f); made.push(f); }
+  if (t.again) for (const f of forks) for (let i = 0; i < 60 && (await report(client, f)).state === "held"; i++) await sleep(1000);
   const machines = [source, ...forks];
   if (late) for (const m of machines) await run(m, "touch", "/tmp/go");
   await sleep(4000);
@@ -115,8 +121,9 @@ async function test(t, say, made) {
     const first = r.findIndex((l) => l.includes(".begins ") && Number(l.split(" ")[1]) > heldAt);
     return first < 0 ? r.length : first;
   });
+  const told = [];
   if (t.agent !== false) for (const [i, f] of forks.entries()) {
-    const r = await report(client, f);
+    const r = told[i + 1] = await report(client, f);
     say(`fork ${i}`, JSON.stringify(r));
     if (!states.includes(r.state)) problems.push(`fork ${i} is ${r.state}`);
   }
@@ -146,7 +153,12 @@ async function test(t, say, made) {
   const broken = pairs.filter(([a, b]) => common(a, b) !== 1n).length;
   if (pairs.length) say(`${pairs.length} pairs of RSA keys, ${broken} with a prime in common`);
   if (broken) problems.push(`${broken} pairs of RSA keys break each other`);
-  const kept = all.filter(([, k]) => t.kept?.includes(k.kind)), others = all.filter(([, k]) => !t.kept?.includes(k.kind));
+  const kept = all.filter(([, k]) => t.kept?.includes(k.kind));
+  let others = all.filter(([, k]) => !t.kept?.includes(k.kind));
+  // What the agent left may be copied, but only if it said so, and only here and there.
+  const left = all.filter(([label, k]) => t.told?.[0] === label && k.copied * 1000 < k.values && runs.every((_, i) => i === 0 || told[i]?.warnings?.some((w) => t.told[1].test(w))));
+  if (total("copied", left)) say(`${total("copied", left)} copied values are of what the agent said that it left`);
+  others = others.filter((one) => !left.includes(one));
   if ((total("copied", others) > 0) !== states.includes("copied")) problems.push(`${total("copied", others)} copied values`);
   if (t.kept && !total("copied", kept)) problems.push("what was to be kept was not");
   runs.forEach((r, i) => {

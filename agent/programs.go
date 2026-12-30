@@ -18,6 +18,7 @@ const (
 	kindPostgres = "postgres-random"
 	kindMySQL    = "mysql-rand"
 	kindSQLite   = "sqlite"
+	kindPHP      = "php-lcg"
 )
 
 // keeper is a function that keeps random state in variables of its file. What
@@ -37,21 +38,27 @@ var keepers = []keeper{
 	{kindNginx, regexp.MustCompile(`/nginx(-debug)?$`), "ngx_siphash", 16, 8},
 	// random() since 15. What makes UUIDs and pgcrypto's bytes is OpenSSL.
 	{kindPostgres, regexp.MustCompile(`/postgres$`), "drandom", 16, 0},
+	// lcg_value(), and uniqid() with more entropy.
+	{kindPHP, regexp.MustCompile(`/(lib)?php[\d.]*(-fpm|-cgi|\.so)?$`), "php_combined_lcg", 8, 0},
 }
+
+// phpTable is the variable in which PHP since 8.2 has this.
+const phpTable = "random_globals"
 
 // keeping is where a process has one.
 type keeping struct {
 	keeper
 	code      span // the function
 	variables span // its file's
+	table     span // PHP's variable for it, where it has one
 }
 
 // part is a part of a file that is code: where it begins there, how long it is,
 // and how much further than there the file wants it to be.
 type part struct{ from, size, more uint64 }
 
-// tables are variables that tell a debugger where Java has everything.
-var tables = []string{"gHotSpotVMStructs", "gHotSpotVMTypes"}
+// tables are variables that tell a debugger where Java has everything, and one of PHP's.
+var tables = []string{"gHotSpotVMStructs", "gHotSpotVMTypes", phpTable}
 
 // exported finds in a file the functions of these names that others may call, tables,
 // where its variables are and which of them begin as 0, all as the file counts
@@ -140,6 +147,9 @@ func (p *process) kept(k keeping) (found *target, sure bool) {
 		return nil, false
 	}
 	variables := refers(code, k.code.from, k.variables)
+	if k.kind == kindPHP {
+		return p.keptPHP(k, variables)
+	}
 	for _, at := range variables {
 		state, err := p.read(at, int(k.state))
 		if err != nil || at%8 != 0 {
@@ -173,6 +183,67 @@ func (p *process) kept(k keeping) (found *target, sure bool) {
 		}
 	}
 	return
+}
+
+// PHP's lcg_value() has two numbers, each below a prime of its own, and nothing that would
+// prove them. But PHP says itself where they are, and whether it has made them: until 8.1
+// in three numbers side by side that the function refers to, then behind two pointers, and
+// since 8.4 in its variable. Since 8.2 each request begins without.
+const (
+	phpFirst  = 2147483563
+	phpSecond = 2147483399
+)
+
+func isPHP(w uint64) bool {
+	first, second := uint32(w), uint32(w>>32)
+	return first > 0 && first < phpFirst && second > 0 && second < phpSecond
+}
+
+func (p *process) keptPHP(k keeping, variables []uint64) (found *target, sure bool) {
+	at, seeded := uint64(0), uint64(0)
+	switch long := k.table.to - k.table.from; {
+	case long == 32:
+		seeded = k.table.from + 8
+		status, err := p.words(k.table.from, 1)
+		if err != nil || !p.writable.has(status[0]) {
+			return nil, false
+		}
+		state, err := p.words(status[0], 2)
+		if err != nil || !p.writable.has(state[1]) {
+			return nil, false
+		}
+		at = state[1]
+	case long > 2500 && long < 2600:
+		seeded, at = k.table.from, k.table.from+24
+	case long > 4: // until 8.1 a file of the kernel's has this name, a number of four bytes
+		return nil, false
+	default:
+		slices.Sort(variables) // what is there only by chance comes behind the three, in the same place
+		for _, v := range variables {
+			if v%4 == 0 && slices.Contains(variables, v+4) && slices.Contains(variables, v+8) {
+				if at != 0 && v > at+8 {
+					return nil, false
+				} else if at == 0 {
+					at, seeded = v, v+8
+				}
+			}
+		}
+		if at == 0 {
+			return nil, false
+		}
+	}
+	made, err := p.read(seeded, 1)
+	if err != nil || made[0] > 1 {
+		return nil, false
+	}
+	if made[0] == 0 {
+		return nil, true
+	}
+	was, err := p.words(at, 1)
+	if err != nil || !isPHP(was[0]) {
+		return nil, false
+	}
+	return &target{kind: kindPHP, pid: p.pid, at: at, of: at, was: was, code: k.code, bytes: []span{{at, at + 8}}}, true
 }
 
 // nginxVariable is the code of the function that makes one of nginx's variables,
@@ -271,7 +342,11 @@ func chachaOf(in []uint64, rounds int) []uint64 {
 // freshPrograms is what to write over a state of these kinds, and where. It is
 // right at any moment: what a function has in hand is then half old and half new.
 func (p *process) freshPrograms(t target) (at uint64, b []byte, err error) {
-	w, err := p.words(t.at, max(len(t.was), 17))
+	n := 17
+	if t.kind == kindPHP { // it may be the last in its memory
+		n = 1
+	}
+	w, err := p.words(t.at, max(len(t.was), n))
 	if err != nil {
 		return 0, nil, err
 	}
@@ -296,6 +371,13 @@ func (p *process) freshPrograms(t target) (at uint64, b []byte, err error) {
 		for _, v := range append(w[:8:8], chacha(w[:8])...) {
 			b = binary.LittleEndian.AppendUint64(b, v)
 		}
+	case kindPHP:
+		if w[0] != t.was[0] {
+			return 0, nil, errChanged
+		}
+		seeds := fresh(16)
+		first, second := 1+binary.LittleEndian.Uint64(seeds)%(phpFirst-1), 1+binary.LittleEndian.Uint64(seeds[8:])%(phpSecond-1)
+		b = binary.LittleEndian.AppendUint64(nil, first|second<<32)
 	default:
 		if !slices.Equal(w[:len(t.was)], t.was) {
 			return 0, nil, errChanged

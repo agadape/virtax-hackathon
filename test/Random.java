@@ -33,6 +33,50 @@ public class Random {
     }, name).start();
   }
 
+  // Java moves what it keeps, and puts other things where that was. So here are
+  // generators that nobody keeps for long, and the same kind of object that counts, or
+  // remembers a time. None of these may ever change by itself.
+  static void counts() {
+    final java.util.concurrent.atomic.AtomicLong[] all = new java.util.concurrent.atomic.AtomicLong[50000];
+    final long[] must = new long[all.length];
+    final java.util.Random[] mine = new java.util.Random[2000];
+    final long base = System.nanoTime();
+    for (int n = 0; n < all.length; n++) all[n] = new java.util.concurrent.atomic.AtomicLong();
+    for (int n = 0; n < mine.length; n++) mine[n] = new java.util.Random();
+    busy("counts", (i, line) -> {
+      for (int n = 0; n < 500; n++) {
+        int one = (int) (Math.random() * all.length), other = (int) (Math.random() * mine.length);
+        long to = n % 3 == 0 ? must[one] + 1 : n % 3 == 1 ? System.nanoTime() : System.currentTimeMillis();
+        if (n % 5 == 0) all[one] = new java.util.concurrent.atomic.AtomicLong(must[one]);
+        if (!all[one].compareAndSet(must[one], to)) line.append("counts.data changed-" + must[one] + " " + i + "\n");
+        must[one] = all[one].get();
+        if (n % 7 == 0) mine[other] = new java.util.Random();
+        if (n % 100 == 0) line.append("counts.nextLong " + mine[other].nextLong() + " " + i + "\n");
+      }
+      if (i % 100 != 0) return;
+      int broken = 0;
+      for (int n = 0; n < all.length; n++) if (all[n].get() != must[n]) broken++;
+      line.append("counts.data " + (broken == 0 ? "whole" : broken + "-broken") + " " + i + "\n");
+    });
+  }
+
+  static void plays() {
+    final SplittableRandom split = new SplittableRandom();
+    final java.util.Random one = new java.util.Random();
+    counts();
+    busy("plays", (i, line) -> {
+      line.append("plays.new-Random " + new java.util.Random().nextLong() + " " + i + "\n");
+      line.append("plays.gaussian " + one.nextGaussian() + " " + i + "\n");
+      line.append("plays.ThreadLocalRandom " + ThreadLocalRandom.current().nextLong() + " " + i + "\n");
+      line.append("plays.SplittableRandom " + split.nextLong() + " " + i + "\n");
+      line.append("plays.new-SplittableRandom " + new SplittableRandom().nextLong() + " " + i + "\n");
+      final String[] of = {""};
+      Thread t = new Thread(() -> of[0] = "" + ThreadLocalRandom.current().nextLong());
+      t.start(); t.join();
+      line.append("plays.ThreadLocalRandom-of-a-new-thread " + of[0] + " " + i + "\n");
+    });
+  }
+
   static byte[] sha1(int of, int time) throws Exception {
     return MessageDigest.getInstance("SHA").digest((of + " " + time).getBytes());
   }
@@ -72,6 +116,7 @@ public class Random {
         if (i % 5 == 0) line.append(name + ".session " + id + " " + i + "\n");
       });
     }
+    plays();
     // What is as long as the state of a SHA1PRNG and must never be taken for it.
     final byte[][] hashes = new byte[100000][];
     final int[] times = new int[hashes.length];
@@ -89,6 +134,7 @@ public class Random {
     if (given.length > 0) { allBusy(); return; }
     SecureRandom secure = new SecureRandom(), sha = one("SHA1PRNG"), drbg = one("DRBG"), unused;
     java.util.Random random = new java.util.Random();
+    SplittableRandom split = new SplittableRandom();
     KeyPairGenerator ec = KeyPairGenerator.getInstance("EC");
     ec.initialize(256);
     for (;;) {
@@ -104,6 +150,7 @@ public class Random {
         all.put("Math.random", Math.random());
         all.put("new Random()", random.nextLong());
         all.put("ThreadLocalRandom", ThreadLocalRandom.current().nextLong());
+        all.put("SplittableRandom", split.nextLong());
         StringJoiner line = new StringJoiner(",", "{", "}");
         all.forEach((name, value) -> line.add("\"" + name + "\":\"" + value + "\""));
         to.println(line);

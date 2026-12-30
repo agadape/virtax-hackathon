@@ -2,7 +2,8 @@
 # a while: the program must go on, its data must stay whole, and no value may
 # come twice. No machine is needed for it.
 # usage: soak.sh <image> <program> <how long> [VARIABLE=value]...
-# With FINDS=kind the agent must have found and repaired such a generator.
+# With FINDS=kind the agent must have found and repaired such a generator, and with
+# FINDS=kind*2 two of them at once.
 set -u
 image=$1 program=$2 long=$3; shift 3
 case $program in bun.js) run='bun -e "$SRC"' ;; *.js) run='node -e "$SRC"' ;; *.py) run='python -c "$SRC"' ;; *.rb) run='ruby -e "$SRC"' ;; *.php) run='php -r "$SRC"' ;; *.sh) run='sh -c "$SRC"' ;; esac
@@ -16,11 +17,16 @@ sudo sysctl -qw kernel.core_pattern=/tmp/core.%p
 docker run -d --name app --ulimit core=-1 "${more[@]}" -e SRC="$(cat "test/$program")" "$image" \
   sh -c "$run 2>/tmp/errors; echo \"ended with \$?\" >>/tmp/errors; sleep 9999" >/dev/null || { echo "SOAK FAIL $image did not start"; exit 1; }
 sleep ${WAIT:-8}
-sudo agent/soak.test -test.run Soak -test.v -soak "$long" | tee /tmp/found; found=${PIPESTATUS[0]}
-for v in "$@"; do case $v in FINDS=*) grep -q "repaired map\[[^]]*${v#*=}:" /tmp/found || { echo "SOAK found no ${v#*=}"; found=1; } ;; esac; done
+sudo agent/soak.test -test.run Soak -test.v -soak "$long" -without "${WITHOUT:-}" | tee /tmp/found; found=${PIPESTATUS[0]}
+for v in "$@"; do case $v in FINDS=*)
+  kind=${v#*=} least=1; case $kind in *\**) least=${kind#*\*} kind=${kind%\**} ;; esac
+  most=$(grep -oE "repaired map\[[^]]*" /tmp/found | grep -oE "[[ ]$kind:([0-9]+|~)" | cut -d: -f2 | sed "s,~,1," | sort -n | tail -1) # ~ is some, not always as many
+  [ "${most:-0}" -ge "$least" ] || { echo "SOAK found ${most:-no} $kind"; found=1; } ;;
+esac; done
 sleep 1
 errors=$(docker exec app cat /tmp/errors)
 [ -n "$errors" ] && echo "SOAK the program: $errors"
+docker exec app sh -c 'for c in /tmp/core.*; do grep -aohE "[^[:cntrl:]]{0,80}(Check failed|Fatal error|FATAL:|unreachable code)[^[:cntrl:]]{0,200}" $c | sort | uniq -c | sort -rn | head -12; done' 2>/dev/null | cut -c1-320 | sed 's/^/CORE /'
 if docker exec app sh -c 'ls /tmp/core.* && apk add -q gdb musl-dbg' 2>/dev/null; then # where it died
   docker exec app sh -c 'for c in /tmp/core.*; do gdb -batch -ex "x/6i \$pc-12" -ex "info registers" -ex "bt 30" $(which node || which python) $c 2>&1; done' |
     grep -vE '^\[New LWP|^warning|^$' | cut -c1-260 | sed 's/^/CORE /'

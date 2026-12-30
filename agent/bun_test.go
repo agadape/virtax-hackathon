@@ -27,7 +27,7 @@ func bunLost(targets []target) (n int) {
 		}
 		switch t.kind {
 		case kindBoring:
-			if same(t.at, t.old[len(t.old)-8:]) && same(t.state-aesWords/2*8, t.old[:aesWords*4]) {
+			if same(t.at, t.old[:aesWords*4]) {
 				n++
 			}
 		case kindStore:
@@ -68,7 +68,7 @@ func TestBun(t *testing.T) {
 	region := uint64(uintptr(unsafe.Pointer(&mapped[0])))
 	number := func(n ...uint64) []byte { return bytesOf(n) }
 	boring := func(change func(b []byte)) []byte {
-		b := append(aesKeys(fresh(32)), number(14, code+16, code+64, rand.Uint64(), rand.Uint64(), 77, 1, 1, 76)...)
+		b := append(aesKeys(fresh(32)), number(14, code+16, code+64, rand.Uint64()|1<<62, rand.Uint64()|1<<62, 77, 1, 1, 76)...)
 		if change != nil {
 			change(b)
 		}
@@ -98,10 +98,14 @@ func TestBun(t *testing.T) {
 		to      int
 		making  bool
 	}{
-		{"BoringSSL's", boring(nil), false, kindBoring, 296, 304, false},
+		{"BoringSSL's", boring(nil), false, kindBoring, 0, 280, false},
+		{"an older one", boring(func(b []byte) { copy(b[288:], number(1, 76, 0)) }), false, kindBoring, 0, 280, false},
+		{"one that just gave some", boring(func(b []byte) { b[304]-- }), false, "", 0, 0, true},
+		{"what encrypts a program's data", boring(func(b []byte) { copy(b[264:], number(rand.Uint64()|1<<62, 0, 33, 0, 0, 0)) }), false, "", 0, 0, false},
+		{"what does so before something else", boring(func(b []byte) { copy(b[264:], number(region+64, region+128, 77, 1, 1, 76)) }), false, "", 0, 0, false},
 		{"one that takes a new key", boring(func(b []byte) { b[100]++ }), false, "", 0, 0, true},
 		{"one with functions elsewhere", boring(func(b []byte) { b[255] = 1 }), false, "", 0, 0, false},
-		{"one that gave more than it may", boring(func(b []byte) { b[305] = 0xFF }), false, "", 0, 0, false},
+		{"one that gave more than it may", boring(func(b []byte) { b[305] = 0xFF; b[283] = 0xFF }), false, "", 0, 0, false},
 		{"a store", store(160), true, kindStore, 160, 2048, false},
 		{"one that counts first, as other things in Bun do", append(number(1), append([]byte{0}, bytes.Repeat([]byte{0x9D, 0x3C, 0x71}, 683)[:2047]...)...), true, "", 0, 0, false},
 		{"a store used up to within a word", store(1003), true, kindStore, 1003, 2048, false},
@@ -126,9 +130,9 @@ func TestBun(t *testing.T) {
 			}
 			before := slices.Clone(mapped)
 			p := &process{pid: os.Getpid(), mem: mem, writable: spans{{region, region + size}}, statics: spans{{region, region + size}},
-				code: spans{{code, code + page}}, nature: nature{bun: true}}
+				code: spans{{code, code + page}}, nature: nature{bun: true, boring: true}}
 			found, _, err := p.scan()
-			if err != nil || len(found) > 1 || len(found) == 1 != (c.kind != "") || len(found) == 1 && found[0].kind != c.kind || p.making != "" != c.making {
+			if err != nil || len(found) > 1 || len(found) == 1 != (c.kind != "") || len(found) == 1 && found[0].kind != c.kind || (p.making != "" || p.encrypts) != c.making {
 				t.Fatalf("%s, %d before a block's end: %v, %q, %v", c.what, shift, found, p.making, err)
 			}
 			if c.kind == "" {
@@ -145,6 +149,9 @@ func TestBun(t *testing.T) {
 				if err != nil || len(again) != 1 || p.repair(again[0]) != nil || bytes.Equal(mapped[start+c.from:start+c.to], before[start+c.from:start+c.to]) {
 					t.Error(c.what, "has after two copies what it had")
 				}
+			}
+			if c.kind == kindBoring && !bytes.Equal(mapped[start+240:start+264], before[start+240:start+264]) {
+				t.Error(c.what, "has lost its functions")
 			}
 			copy(mapped[start+c.from:start+c.to], before[start+c.from:start+c.to])
 			if !bytes.Equal(mapped, before) {
