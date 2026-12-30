@@ -25,7 +25,7 @@ Outside of virtax the gap is open as well. [Agent Substrate](https://github.com/
 
 | If you have | |
 |---|---|
-| a minute | the picture above, and [the page where you ask two copies](https://forkaudit.vercel.app/ask.html) |
+| a minute | the picture above, [the page where you ask two copies](https://forkaudit.vercel.app/ask.html), and [the one where a story is copied into eight](https://forkaudit.vercel.app/fates.html) |
 | five | [eight tries from one point](#eight-tries-from-one-point), [how it works](#how-it-works), and [what it does not do](#what-it-does-not-do) |
 | ten, most of them waiting | [the whole proof on a runner of GitHub's](#prove-it), without a server, or with a program of your own |
 | longer | [`guard.go`](agent/guard.go), then [`generators.go`](agent/generators.go) and [`threads.go`](agent/threads.go), and [how it was tested](docs/tests.md) |
@@ -34,7 +34,7 @@ Outside of virtax the gap is open as well. [Agent Substrate](https://github.com/
 
 It is not only about secrets. One copies a running program to try more than one thing from where it is: an agent, a search, a simulation. If the copies draw the same numbers, they all try the same thing.
 
-A language model writes a story, and in the middle of a sentence its machine is copied into eight ([this run](https://github.com/agadape/virtax-hackathon/actions/runs/52760517696)):
+A language model writes a story, and in the middle of a sentence its machine is copied into eight ([see it](https://forkaudit.vercel.app/fates.html), [this run](https://github.com/agadape/virtax-hackathon/actions/runs/52760517696)):
 
 > **virtax alone.** Tom's day began early, just before sunrise, when he would climb into the tower to start his
 >
@@ -238,7 +238,7 @@ On the way I found a bug in virtax, that two disks made at the same time can lea
 - `cli/`: the host tool, and `demo/` with what is shown above. `check.js` is the comparison, `popular.js` how to ask each of the 21 programs, `ports.js` how to ask any other server.
 - `test/` and `.github/workflows/`: the tests above, and `pause`, which measures how long the source stands still.
 - `evidence/`: what the copies answered in the runs above, and `verify.mjs`, which counts it again.
-- `docs/`: the long versions of this page ([how](docs/how.md), [programs](docs/programs.md), [tests](docs/tests.md), [limits](docs/limits.md)), [the site](https://forkaudit.vercel.app/), [the page where you ask two copies](https://forkaudit.vercel.app/ask.html), and `record.js`, which recorded their answers.
+- `docs/`: the long versions of this page ([how](docs/how.md), [programs](docs/programs.md), [tests](docs/tests.md), [limits](docs/limits.md)), [the site](https://forkaudit.vercel.app/), [the page where you ask two copies](https://forkaudit.vercel.app/ask.html), [the one with eight stories](https://forkaudit.vercel.app/fates.html), and `record.js`, which recorded their answers.
 - `setup.sh`, `prove.sh`: a cluster from nothing, and the proof.
 
 The license is [MIT](LICENSE).

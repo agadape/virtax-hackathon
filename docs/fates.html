@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>forkaudit: eight copies, eight stories</title>
+<meta name="description" content="A language model is writing a story when its machine is copied into eight. With virtax alone all eight write the same words. With forkaudit each writes its own.">
+<link rel="canonical" href="https://forkaudit.vercel.app/fates.html"><meta property="og:title" content="Eight copies, eight stories"><meta property="og:description" content="A language model is writing a story when its machine is copied into eight. With virtax alone all eight write the same words. With forkaudit each writes its own."><meta property="og:url" content="https://forkaudit.vercel.app/fates.html">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=League+Gothic&display=swap">
+<style>
+*{box-sizing:border-box}html{background:#14203f;-webkit-text-size-adjust:100%}
+body{margin:0;color:#f6e9d3;font:22px/1.2 "League Gothic",Impact,sans-serif;overflow-x:clip}
+main{position:relative;height:max(100svh,600px);overflow:hidden}canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+nav{position:absolute;z-index:3;inset:0 0 auto;display:flex;justify-content:space-between;align-items:center;padding:14px max(3vw,16px);text-shadow:0 1px 8px #1a0f08}
+a{color:inherit}nav a{text-decoration:none;min-width:44px;min-height:44px;display:inline-grid;place-content:center}nav a:first-child{font-size:30px}nav svg{width:25px;height:25px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+main::after{content:"";position:absolute;inset:0 0 auto;height:34%;background:linear-gradient(#1a0f0866,#1a0f0800);pointer-events:none}
+.top{position:absolute;z-index:1;left:0;right:0;top:clamp(58px,7.5vh,80px);text-align:center;padding:0 16px;text-shadow:0 1px 3px #1a0f0899,0 2px 22px #1a0f08cc;pointer-events:none}
+h1{margin:0;font-size:clamp(21px,2.6vw,28px);font-weight:400;letter-spacing:.02em}
+#said{display:block;font-size:clamp(42px,8.6vmin,88px);line-height:1;text-transform:uppercase;margin-top:.08em;transition:opacity .5s}.off{opacity:0}
+#eight{list-style:none;margin:0;padding:0;transition:opacity .4s}#eight.off{visibility:hidden}
+#eight li{position:absolute;z-index:2;left:0;top:0;will-change:transform}
+#eight button{width:44px;height:44px;margin:-22px;padding:0;display:grid;place-content:center;background:none;border:0;color:inherit;cursor:pointer;font:inherit;font-size:23px}
+#eight span{display:grid;place-content:center;width:30px;height:30px;border-radius:50%;background:#1a0f08b8;transition:background .2s,color .2s}
+#eight button:hover span{background:#4a2613}#eight [aria-pressed=true] span{background:#ffb45c;color:#24130a}
+.foot{position:absolute;z-index:2;left:0;right:0;bottom:0;padding:0 16px 14px;display:grid;justify-items:center;gap:10px;text-align:center}
+#story{margin:0;width:min(860px,100%);height:3.75em;display:grid;align-content:end;font-size:clamp(23px,2.7vw,33px);line-height:1.2;text-shadow:0 1px 2px #1a0f08,0 1px 12px #1a0f08,0 0 26px #1a0f08e6;text-wrap:balance}
+#story i{font-style:normal;color:#d9c8ab}#story b{font-weight:400;color:#ffcf8f}
+.set{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:10px 18px}fieldset{border:0;margin:0;padding:0;display:flex;background:#1a0f08b8}legend{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+label{cursor:pointer;position:relative}label span{display:grid;place-content:center;min-height:48px;padding:0 16px}input{position:absolute;opacity:0;inset:0;margin:0}
+input:checked+span{background:#f6e9d3;color:#24130a}label:hover input:not(:checked)+span{background:#4a2613}
+#next{font:inherit;min-height:48px;padding:0 24px;border:0;cursor:pointer;color:#24130a;background:#ffb45c}#next:hover{background:#ffc985}
+input:focus-visible+span,:focus-visible{outline:3px solid #fff;outline-offset:3px}
+small{font:14px/1.4 "Segoe UI",system-ui,sans-serif;background:#1a0f08b8;padding:5px 12px}
+@media(max-width:560px){small{padding:5px 8px;font-size:13px}label span{padding:0 13px}#next{padding:0 16px}.set{gap:8px}#story{height:4.9em}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body>
+<main><canvas id="c" role="img" aria-label="A lighthouse in a desert. From it lanterns set out over the sand: with virtax alone eight in the same footsteps, with forkaudit each on a way of its own."></canvas>
+<nav><a href="./">forkaudit</a><a target="_blank" rel="noopener" href="https://github.com/agadape/virtax-hackathon#eight-tries-from-one-point" aria-label="Code on GitHub"><svg viewBox="0 0 24 24"><path d="m8.500 7-5 5 5 5m7-10 5 5-5 5"/></svg></a></nav>
+<div class="top"><h1>A story, copied into eight in the middle of a sentence</h1><output id="said" class="off" aria-live="polite">&nbsp;</output></div>
+<ol id="eight" class="off" aria-label="The eight copies"></ol>
+<div class="foot"><p id="story"></p>
+<div class="set"><fieldset><legend>In the machine</legend><label><input type="radio" name="way" value="alone" checked><span>virtax alone</span></label><label><input type="radio" name="way" value="guarded"><span>with forkaudit</span></label></fieldset>
+<button id="next" type="button">Another story</button></div>
+<small>Written by a language model in real copies, <a id="run" target="_blank" rel="noopener" href="https://github.com/agadape/virtax-hackathon/actions">in this run</a>. <a href="fates.json">All of it</a></small>
+</div></main>
+<script type="module" src="fates.js?v=1"></script>
+</body></html>
