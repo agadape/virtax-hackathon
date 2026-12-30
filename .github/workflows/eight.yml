@@ -20,7 +20,7 @@ jobs:
       - name: Copy each into eight
         run: |
           . ~/virtax/env
-          node cli/demo/eight.js "$IP:5000/story:1" | tee told
+          node cli/demo/eight.js "$IP:5000/story:1" --rounds 6 | tee told
       - if: always()
         run: |
           { echo '```'; grep -v ^JSON told; echo '```'; } >>"$GITHUB_STEP_SUMMARY"

@@ -2,7 +2,8 @@
 # long the way is by now to /tmp/out.
 import math, random, time
 
-towns = [(random.random(), random.random()) for _ in range(120)]
+chart = random.Random(1)  # the same towns each time, to compare
+towns = [(chart.random(), chart.random()) for _ in range(120)]
 far = lambda a, b: math.dist(towns[way[a % 120]], towns[way[b % 120]])
 way = list(range(120))
 length = sum(far(i, i + 1) for i in range(120))
