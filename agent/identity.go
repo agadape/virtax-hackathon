@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -37,7 +38,7 @@ const (
 var (
 	machineIDs = []string{"etc/machine-id", "var/lib/dbus/machine-id"}
 	isID       = regexp.MustCompile(`^[0-9a-f]{32}\n?$`)
-	hostKey    = regexp.MustCompile(`(?i)^\s*HostKey[\s=]+"?([^"\s]+)`)
+	setting    = regexp.MustCompile(`(?i)^\s*(HostKey|HostCertificate)[\s=]+(?:"([^"]+)"|([^"\s]+))`)
 	include    = regexp.MustCompile(`(?i)^\s*Include[\s=]+(.+)`)
 )
 
@@ -51,6 +52,7 @@ type place struct {
 type sshServer struct {
 	pid  int
 	args []string
+	cut  bool // whether there may have been more of them
 }
 
 // places are the file systems of all that runs, each once.
@@ -75,8 +77,8 @@ func places() (all []*place, err error) {
 		}
 		exe, _ := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
 		said, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
-		if args := listener(exe, said); args != nil {
-			at.servers = append(at.servers, sshServer{pid, args})
+		if args, cut := listener(exe, said); args != nil {
+			at.servers = append(at.servers, sshServer{pid, args, cut})
 		}
 	}
 	return all, nil
@@ -85,22 +87,63 @@ func places() (all []*place, err error) {
 // listener is what the SSH server was started with that waits for connections, and
 // nothing for a process that serves one. The server writes what it does over its
 // arguments, with these in it: "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups".
-func listener(exe string, said []byte) []string {
-	if strings.TrimSuffix(path.Base(exe), " (deleted)") != "sshd" {
-		return nil
+// It writes no more than there is room for, which was that of its arguments and its
+// environment. Alpine has servers of other names too: sshd.pam and sshd.krb5.
+func listener(exe string, said []byte) (args []string, cut bool) {
+	name := strings.TrimSuffix(path.Base(exe), " (deleted)")
+	if name != "sshd" && !strings.HasPrefix(name, "sshd.") {
+		return nil, false
 	}
-	args := strings.FieldsFunc(string(said), func(r rune) bool { return r == 0 || r == ' ' })
-	if len(args) > 0 && args[0] == "sshd:" {
-		end := slices.Index(args, "[listener]")
-		if end < 0 {
-			return nil
+	args = strings.Split(strings.TrimRight(string(said), "\x00"), "\x00")
+	if head, title, is := strings.Cut(args[0], ": "); is && strings.HasPrefix(head, "sshd") {
+		if !strings.HasPrefix(title, "/") { // it tells of a user, or "[accepted]"
+			return nil, false
 		}
-		args = args[1:end]
+		args = strings.Fields(title)
+		end := slices.IndexFunc(args, func(s string) bool { return s[0] == '[' })
+		if cut = end < 0; !cut {
+			args = args[:end]
+		}
 	}
-	if len(args) == 0 || slices.Contains(args, "-i") {
-		return nil
+	for _, o := range options(args) {
+		if strings.ContainsRune("iRtTG", o.is) { // it serves one, or only looks at its settings
+			return nil, false
+		}
 	}
-	return args
+	return args, cut
+}
+
+type option struct {
+	is    rune
+	value string
+}
+
+// options are those that an SSH server was started with. Several may stand in one
+// word, as in "-Def /config/sshd_config".
+func options(args []string) (all []option) {
+	for i := 1; i < len(args); i++ {
+		if len(args[i]) < 2 || args[i][0] != '-' {
+			continue
+		}
+		for at, is := range args[i][1:] {
+			if !strings.ContainsRune("CEbcfghkopu", is) {
+				all = append(all, option{is, ""})
+				continue
+			}
+			value := args[i][at+2:]
+			if value == "" && i+1 < len(args) {
+				i++
+				value = args[i]
+			}
+			for is == 'o' && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") { // "HostKey /key" was one word
+				i++
+				value += " " + args[i]
+			}
+			all = append(all, option{is, value})
+			break
+		}
+	}
+	return all
 }
 
 // real is a path without links. os.Root follows none that begins with a slash, for
@@ -194,35 +237,50 @@ func (p *place) hostKeys() (all []string, err error) {
 			}
 		}
 	}
+	// One setting of the server's, from its files or from what it was started with.
+	set := func(line string) {
+		m := setting.FindStringSubmatch(line)
+		if m == nil {
+			return
+		}
+		value := m[2] + m[3]
+		switch {
+		case strings.EqualFold(value, "none"):
+		case strings.EqualFold(m[1], "HostCertificate"):
+			err = errors.Join(err, fmt.Errorf("there is a certificate for a key, %s, which another key would not have", value))
+		case !path.IsAbs(value):
+			err = errors.Join(err, fmt.Errorf("the key %s is named without its directory", value))
+		default:
+			add(value)
+		}
+	}
 	for _, name := range p.glob("/etc/ssh/ssh_host_*_key") {
 		add(name)
 	}
-	p.configured("/etc/ssh/sshd_config", 0, add)
+	p.configured("/etc/ssh/sshd_config", 0, set)
 	for _, s := range p.servers {
-		before := len(all)
-		for i, arg := range s.args {
-			value := ""
-			if len(arg) > 2 {
-				value = arg[2:]
-			} else if i+1 < len(s.args) {
-				value = s.args[i+1]
-			}
-			switch {
-			case strings.HasPrefix(arg, "-f"):
-				p.configured(value, 0, add)
-			case strings.HasPrefix(arg, "-h"):
-				add(value)
-			case strings.HasPrefix(arg, "-o"):
-				if m := hostKey.FindStringSubmatch(value); m != nil {
-					add(m[1])
+		if s.cut {
+			err = errors.Join(err, fmt.Errorf("with what the SSH server in process %d was started cannot be seen", s.pid))
+		}
+		for _, o := range options(s.args) {
+			switch o.is {
+			case 'f':
+				if !path.IsAbs(o.value) || !p.configured(o.value, 0, set) {
+					err = errors.Join(err, fmt.Errorf("the settings of the SSH server in process %d cannot be read: %s", s.pid, o.value))
 				}
+			case 'h':
+				set("HostKey=" + o.value)
+			case 'c':
+				set("HostCertificate=" + o.value)
+			case 'o':
+				set(o.value)
 			}
 		}
-		if before == 0 && len(all) == 0 {
-			return nil, fmt.Errorf("the keys of the SSH server in process %d were not found", s.pid)
+		if len(all) == 0 {
+			err = errors.Join(err, fmt.Errorf("the keys of the SSH server in process %d were not found", s.pid))
 		}
 	}
-	return all, nil
+	return all, err
 }
 
 func (p *place) glob(pattern string) (all []string) {
@@ -239,26 +297,27 @@ func (p *place) glob(pattern string) (all []string) {
 	return all
 }
 
-// configured finds the keys that a file of the server's settings names.
-func (p *place) configured(name string, depth int, add func(string)) {
+// configured goes through a file of the server's settings, and those that it includes.
+// It answers whether it could be read.
+func (p *place) configured(name string, depth int, set func(string)) bool {
 	b, err := p.read(name)
 	if err != nil || depth > 8 {
-		return
+		return false
 	}
 	for line := range strings.Lines(string(b)) {
-		if m := hostKey.FindStringSubmatch(line); m != nil {
-			add(m[1])
-		} else if m := include.FindStringSubmatch(line); m != nil {
+		set(line)
+		if m := include.FindStringSubmatch(line); m != nil {
 			for _, pattern := range strings.Fields(m[1]) {
 				if pattern = strings.Trim(pattern, `"`); !path.IsAbs(pattern) {
 					pattern = path.Join("/etc/ssh", pattern)
 				}
 				for _, one := range p.glob(pattern) {
-					p.configured(one, depth+1, add)
+					p.configured(one, depth+1, set)
 				}
 			}
 		}
 	}
+	return true
 }
 
 // takeFrom cuts the next string off a message of SSH's.
@@ -419,6 +478,21 @@ func (p *place) copied() (ids, keys int) {
 	return ids, len(files)
 }
 
+// readAgain has an SSH server read its keys again, once it goes on. One that is still
+// starting does not wait for that signal yet, and would end by it, or take no notice.
+func readAgain(pid int) error {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
+	if err != nil {
+		return err
+	}
+	_, caught, _ := strings.Cut(string(b), "\nSigCgt:")
+	caught, _, _ = strings.Cut(strings.TrimSpace(caught), "\n")
+	if signals, err := strconv.ParseUint(caught, 16, 64); err != nil || signals>>(syscall.SIGHUP-1)&1 == 0 {
+		return fmt.Errorf("the SSH server in process %d was still starting", pid)
+	}
+	return syscall.Kill(pid, syscall.SIGHUP)
+}
+
 // becomeAnother gives this copy an identity of its own, or tells that it has none.
 // It answers whether the application may run.
 func (g *guard) becomeAnother() bool {
@@ -460,7 +534,7 @@ func (g *guard) becomeAnother() bool {
 		// The server has its keys in memory too. It reads them again before it waits for
 		// anyone else, for a signal comes to it first when it goes on.
 		for _, s := range p.servers {
-			err = errors.Join(err, syscall.Kill(s.pid, syscall.SIGHUP))
+			err = errors.Join(err, readAgain(s.pid))
 		}
 	}
 	if !wanted {

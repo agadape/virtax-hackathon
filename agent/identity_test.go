@@ -2,12 +2,17 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // inFiles is a place in a directory of the test's own.
@@ -47,6 +52,12 @@ func keygen(t *testing.T, input string, args ...string) string {
 
 func TestListener(t *testing.T) {
 	for _, c := range []struct{ exe, said, want string }{
+		{"/usr/sbin/sshd.pam", "sshd.pam: /usr/sbin/sshd.pam -D [listener] 0 of 10-100 startups", "/usr/sbin/sshd.pam -D"},
+		{"/usr/sbin/sshd", "sshd: /usr/sbin/sshd -De [liste", "/usr/sbin/sshd -De"},
+		{"/usr/sbin/sshd", "sshd: /usr/sbin/sshd -D -f /conf", "/usr/sbin/sshd -D -f /conf (cut)"},
+		{"/usr/sbin/sshd", "sshd: [accepted]", ""},
+		{"/usr/sbin/sshd", "/usr/sbin/sshd\x00-D\x00-R\x00", ""},
+		{"/usr/sbin/sshd", "/usr/sbin/sshd\x00-ei\x00", ""},
 		{"/usr/sbin/sshd", "sshd: /usr/sbin/sshd -D -f /config/sshd_config [listener] 0 of 10-100 startups", "/usr/sbin/sshd -D -f /config/sshd_config"},
 		{"/usr/sbin/sshd (deleted)", "/usr/sbin/sshd\x00-D\x00", "/usr/sbin/sshd -D"},
 		{"/usr/sbin/sshd", "sshd: root [priv]", ""},
@@ -55,7 +66,12 @@ func TestListener(t *testing.T) {
 		{"/usr/lib/openssh/sshd-session", "sshd-session: root [priv]", ""},
 		{"/usr/bin/redis-server", "redis-server *:6379", ""},
 	} {
-		if got := strings.Join(listener(c.exe, []byte(c.said)), " "); got != c.want {
+		args, cut := listener(c.exe, []byte(c.said))
+		got := strings.Join(args, " ")
+		if cut {
+			got += " (cut)"
+		}
+		if got != c.want {
 			t.Errorf("%s %q: %q", c.exe, c.said, got)
 		}
 	}
@@ -132,23 +148,33 @@ func TestHostKeys(t *testing.T) {
 		"etc/ssh/sshd_config":          "#HostKey /etc/ssh/not\nInclude sshd_config.d/*.conf\nHostKeyAlgorithms x\n",
 		"etc/ssh/sshd_config.d/a.conf": "hostkey \"/data/keys/one\"\nInclude /etc/ssh/sshd_config\n",
 		"data/keys/one":                "a key",
-		"config/sshd_config":           "HostKey=/keys/two\nHostKey /keys/missing\n",
+		"config/sshd_config":           "HostKey=/keys/two\nHostKey /keys/missing\nHostKey \"/keys/in a drawer\"\nHostKey none\n",
 		"data/keys/two":                "a key",
 		"data/keys/three":              "a key",
+		"data/keys/four":               "a key",
+		"data/keys/in a drawer":        "a key",
+		"signed/sshd_config":           "HostCertificate /keys/two-cert.pub\n",
 	}, map[string]string{"keys": "/data/keys", "data/keys/again": "../../data/./keys/three", "data/keys/loop": "loop"})
 	want := []string{"etc/ssh/ssh_host_rsa_key", "data/keys/one"}
 	if got, err := p.hostKeys(); err != nil || !slices.Equal(got, want) {
 		t.Error(got, err)
 	}
-	p.servers = []sshServer{{1, []string{"/usr/sbin/sshd", "-D", "-f", "/config/sshd_config", "-h", "/keys/again", "-oHostKey=/keys/loop"}}}
-	if got, err := p.hostKeys(); err != nil || !slices.Equal(got, append(want, "data/keys/two", "data/keys/three")) {
+	p.servers = []sshServer{{1, []string{"/usr/sbin/sshd", "-Def", "/config/sshd_config", "-h", "/keys/again", "-oHostKey=/keys/loop", "-o", "HostKey", "/keys/four"}, false}}
+	if got, err := p.hostKeys(); err != nil || !slices.Equal(got, append(want, "data/keys/two", "data/keys/in a drawer", "data/keys/three", "data/keys/four")) {
 		t.Error(got, err)
+	}
+	// Each of these shows a key that the agent does not know of, though there are others.
+	for _, args := range []string{"-f /config/gone", "-f config/sshd_config", "-f /signed/sshd_config", "-c /keys/two-cert.pub", "-h keys/two", "(cut)"} {
+		p.servers = []sshServer{{1, append([]string{"/usr/sbin/sshd"}, strings.Fields(args)...), args == "(cut)"}}
+		if _, err := p.hostKeys(); err == nil {
+			t.Error("nothing is said of ", args)
+		}
 	}
 	p, _ = inFiles(t, nil, nil)
 	if got, err := p.hostKeys(); err != nil || got != nil {
 		t.Error(got, err)
 	}
-	p.servers = []sshServer{{1, []string{"/usr/sbin/sshd"}}}
+	p.servers = []sshServer{{1, []string{"/usr/sbin/sshd"}, false}}
 	if _, err := p.hostKeys(); err == nil {
 		t.Error("a server whose keys are nowhere is said to be fine")
 	}
@@ -187,5 +213,94 @@ func TestRenewIDs(t *testing.T) {
 				t.Errorf("%s: %s is no link any more", name, link)
 			}
 		}
+	}
+}
+
+// Servers as they are, each with a key of its own that must be another afterwards.
+func TestRealServers(t *testing.T) {
+	const sshd = "/usr/sbin/sshd"
+	if _, err := os.Stat(sshd); err != nil {
+		t.Skip("there is no SSH server here")
+	}
+	ask := func(port string) string {
+		for range 50 {
+			said, _ := exec.Command("ssh-keyscan", "-T", "2", "-t", "ed25519", "-p", port, "127.0.0.1").Output()
+			if key := regexp.MustCompile(`(?m)^[^#\n]*ssh-ed25519 (\S+)`).FindSubmatch(said); key != nil {
+				return string(key[1])
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		return ""
+	}
+	for i, how := range []string{"SSHD -D -e -f DIR/config", "SSHD -Def DIR/config", "SSHD -D -f DIR/empty -h DIR/key", "SSHD -D -f DIR/empty -o HostKey\u00a0DIR/key", "PAM -D -f DIR/config", "env -i SSHD -D -f DIR/config"} {
+		dir, port := t.TempDir(), strconv.Itoa(2300+i)
+		keygen(t, "", "-t", "ed25519", "-q", "-N", "", "-f", dir+"/key")
+		more := "Port " + port + "\nListenAddress 127.0.0.1\nPidFile none\nPerSourcePenalties no\n"
+		os.WriteFile(dir+"/empty", []byte(more), 0o600)
+		os.WriteFile(dir+"/config", []byte(more+"HostKey "+dir+"/key\n"), 0o600)
+		b, _ := os.ReadFile(sshd)
+		os.WriteFile(dir+"/sshd.pam", b, 0o755)
+		args := strings.Fields(strings.NewReplacer("SSHD", sshd, "PAM", dir+"/sshd.pam", "DIR", dir, "\u00a0", "|").Replace(how))
+		for i := range args {
+			args[i] = strings.ReplaceAll(args[i], "|", " ")
+		}
+		c := exec.Command(args[0], args[1:]...)
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		ended := make(chan error, 1)
+		go func() { ended <- c.Wait() }()
+		was, root := ask(port), &place{}
+		root.Root, _ = os.OpenRoot("/")
+		exe, _ := os.Readlink(fmt.Sprintf("/proc/%d/exe", c.Process.Pid))
+		said, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", c.Process.Pid))
+		server, cut := listener(exe, said)
+		if was == "" || server == nil {
+			t.Errorf("%s: it shows %q, and calls itself %q", how, was, said)
+		} else {
+			root.servers = []sshServer{{c.Process.Pid, server, cut}}
+			files, err := root.hostKeys()
+			t.Logf("%s: %q, cut %v, %v, %v", how, server, cut, files, err)
+			if !cut {
+				if at := strings.TrimPrefix(dir, "/") + "/key"; !slices.Contains(files, at) || err != nil {
+					t.Errorf("%s: its key is not among %v, %v", how, files, err)
+				} else if err := errors.Join(root.renewKey(at), readAgain(c.Process.Pid)); err != nil {
+					t.Errorf("%s: %v", how, err)
+				}
+				time.Sleep(300 * time.Millisecond)
+				if now := ask(port); now == was || now == "" {
+					t.Errorf("%s: it showed %q and shows %q", how, was, now)
+				}
+			} else if err == nil {
+				t.Errorf("%s: nobody says that something is missing", how)
+			}
+		}
+		root.Close()
+		select {
+		case err := <-ended:
+			t.Errorf("%s: it ended: %v", how, err)
+		default:
+			c.Process.Kill()
+			<-ended
+		}
+	}
+}
+
+// A server that is still starting would end by the signal.
+func TestReadAgain(t *testing.T) {
+	c := exec.Command("sleep", "60")
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- c.Wait() }()
+	if err := readAgain(c.Process.Pid); err == nil {
+		t.Error("a program that does not wait for the signal got it")
+	}
+	select {
+	case err := <-ended:
+		t.Error("it ended: ", err)
+	case <-time.After(100 * time.Millisecond):
+		c.Process.Kill()
 	}
 }
