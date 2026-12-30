@@ -13,7 +13,7 @@ That is part of [a run on GitHub](https://github.com/agadape/virtax-hackathon/ac
 | | virtax alone | with forkaudit |
 |---|---|---|
 | 21 well-known programs, as they are published | in 15 of them copies gave the same new password, token or id | in none. MongoDB's copies do not run |
-| new values from copies on 59 real machines | | 6,117,818, none of them copied |
+| new values from copies on 60 real machines | | 6,267,032, none of them copied |
 
 [The raw answers](evidence/) are here, and `node evidence/verify.mjs` counts them again without the checker.
 
