@@ -13,6 +13,7 @@
 - **It cannot tell when Bun makes a key.** Bun does not name its functions, so the agent waits for a moment when no thread of it computes. A Bun that never rests is refused.
 - **It was only run on x86-64.** The code has the numbers for arm64, but was never tried there. Finding the state of Redis, nginx, PostgreSQL and musl reads x86-64 instructions, and only on x86-64 does the agent see that the snapshot is taken.
 - **It leaves the kernel's `boot_id` as it is**, which is the same in every copy.
+- **Of an identity it renews the machine-id and OpenSSH's host keys**, and only if asked. Another SSH server, such as Dropbear or the one in Gitea, keeps its keys. So does a program that read the machine-id before the snapshot. A login that was already begun at the snapshot goes on with the old keys.
 - **It depends on how programs lay out their memory.** That is why it has a list of the versions it knows, and refuses a newer Node or Bun until someone has tried it. Of Bun it knows only 1.5.0.
 
 ## What it leaves, and why

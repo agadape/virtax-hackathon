@@ -81,3 +81,13 @@ The agent looks at every file of code that the application has loaded. A copy is
 **Do not take the snapshot while the program is still starting.** Copies made right after the machine began may be refused: the agent was not there yet, or Java had not set itself up. In [88 snapshots of four programs](https://github.com/agadape/virtax-hackathon/actions/runs/52090642799), 0 to 8 seconds after the start, Redis was refused only at 0 seconds, Tomcat up to 0.1 seconds, and Node and PostgreSQL never. The source goes on, and its next snapshot is looked at anew.
 
 A copy that does not run says why where its owner looks first, in `vx machine logs`, with a line that begins with `forkaudit: this copy does not run`. `forkaudit report` tells more, and ends with 1. With `{"refused": "end"}` the agent ends the frozen program instead. Then virtax stops the machine, or with `--when-it-ends restart` starts the program afresh in it, where nothing is left of what was copied in memory.
+
+## A machine-id and SSH host keys of its own
+
+This is done only with `{"identity": true}`, in a copy, after the generators are repaired and before the application goes on. Without it the report has a note that says what of this the copy shares with its source.
+
+1. **machine-id.** `/etc/machine-id` and D-Bus's own file get a new one, if there was one. Where both had the same, they have the same again.
+2. **SSH host keys.** The agent takes the keys in `/etc/ssh`, and those that the server's settings and arguments name, also in files that those include. In the place of each it writes another of the same kind and strength, in OpenSSH's own form, with the same owner, rights and comment.
+3. **The server.** It has its keys in memory as well, so new files alone would change nothing. The agent leaves it the signal with which one tells it to read its settings again. It gets that when it is let go, before it waits for another connection.
+
+The agent follows links by itself, as the program would see them: a link of the program's to `/keys` must not lead to the agent's own files.

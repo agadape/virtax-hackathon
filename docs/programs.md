@@ -4,7 +4,7 @@
 
 ## What copies of 21 programs have in common
 
-`forkaudit check` starts a machine, copies it three times, starts another afresh, and asks each of them for new values. A value is copied when it was made after the snapshot and still came out in more than one machine. These are the images as they are published, some with a small configuration (all of it is in [popular.js](../cli/popular.js)), in [this run](https://github.com/agadape/virtax-hackathon/actions/runs/52746341622):
+`forkaudit check` starts a machine, copies it three times, starts another afresh, and asks each of them for new values. A value is copied when it was made after the snapshot and still came out in more than one machine. These are the images as they are published, some with a small configuration (all of it is in [popular.js](../cli/popular.js)), in [this run](https://github.com/agadape/virtax-hackathon/actions/runs/52761331527):
 
 | Program | What was asked for | virtax alone | with forkaudit | The agent's report |
 |---|---|---|---|---|
@@ -30,7 +30,7 @@ Not all of these are secrets. nginx's request id and the results of `RAND()` and
 
 **"Its own" is said only of the value that was asked for.** 9 of the 21 programs are `protected`: all that the agent found in them was repaired. 11 are `partial`: they run, but something else in them takes randomness, and copies may still have that in common. The agent names it, and with `strict` such a copy does not run. MongoDB is `refused`. [More on the three states](how.md#when-it-does-not-know).
 
-Languages and libraries, in [this run](https://github.com/agadape/virtax-hackathon/actions/runs/52746341791):
+Languages and libraries, in [this run](https://github.com/agadape/virtax-hackathon/actions/runs/52761331860):
 
 | | virtax alone | with forkaudit |
 |---|---|---|
@@ -62,7 +62,7 @@ Languages and libraries, in [this run](https://github.com/agadape/virtax-hackath
 
 ## What the agent says of 42 popular images
 
-Here nothing was compared: a machine was made of each image as it is published, copied after 75 seconds, and the agent was asked what it found, in [this run](https://github.com/agadape/virtax-hackathon/actions/runs/52746341748). All of them went on running, in the source and in the copies that may run, and no repair failed.
+Here nothing was compared: a machine was made of each image as it is published, copied after 75 seconds, and the agent was asked what it found, in [this run](https://github.com/agadape/virtax-hackathon/actions/runs/52761331333). All of them went on running, in the source and in the copies that may run, and no repair failed.
 
 | | |
 |---|---|

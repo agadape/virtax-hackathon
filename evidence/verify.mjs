@@ -7,7 +7,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 const here = import.meta.dirname;
-const files = process.argv.length > 2 ? process.argv.slice(2) : readdirSync(here).filter((f) => f.endsWith(".jsonl") && f !== "survey.jsonl").map((f) => join(here, f));
+const files = process.argv.length > 2 ? process.argv.slice(2) : readdirSync(here).filter((f) => /^(census|check)\.jsonl$/.test(f)).map((f) => join(here, f));
 const chance = (v) => v.length >= 8 && !/\s/.test(v) && !/^\d{1,13}$/.test(v) && !/^\d{4}-\d\d-\d\d/.test(v); // no counter, no date
 
 /** For each kind of value: how many were given after the snapshot, and how many of them by more than one machine. */

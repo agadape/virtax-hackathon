@@ -91,7 +91,7 @@ test("a server that is still starting is asked again", async (t) => {
 });
 
 test("a port that opens after another is waited for", async (t) => {
-  const greets = () => net.createServer((s) => { s.on("error", () => {}); s.write(`INFO {"nonce":"${randomBytes(9).toString("base64")}"}\r\n`); });
+  const greets = () => net.createServer((s) => { s.on("error", () => {}); s.write(`INFO {"nonce":"n1x${randomUUID()}"}\r\n`); }); // never like a word and a number
   const client = await machine(t, greets(), greets()), read = client.machine.fs.read, later = Date.now() + 1500, said = [];
   client.machine.fs.read = async (...of) => Buffer.from((await read(...of)).toString().split("\n").slice(0, Date.now() < later ? 1 : 2).join("\n"));
   const of = anyPort(client, (doors) => said.push(doors), 4000);
