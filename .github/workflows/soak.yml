@@ -29,6 +29,9 @@ jobs:
           docker run -d --name app node:26-alpine node -e 'setInterval(() => crypto.randomUUID(), 10)'
           sleep 3
           sudo agent/soak.test -test.run 'Sign|Held' -test.v -held
+          for image in alpine:3.23 alpine:3.17 debian:trixie-slim ubuntu:20.04; do # one program in each, from its first instruction on
+            docker run --rm --cap-add SYS_PTRACE -v "$PWD/agent:/src" $image /src/soak.test -test.run JustBegun -test.v | tee said; grep -q '^--- PASS: TestJustBegun' said
+          done
           [ -x /usr/sbin/sshd ] || { sudo apt-get update -qq; sudo apt-get install -yqq openssh-server; }
           agent/soak.test -test.run RealServers -test.v | tee said; grep -q '^--- PASS: TestRealServers' said
       - name: Checker

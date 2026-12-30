@@ -47,8 +47,11 @@ var unseeded31 = func() (b []byte) {
 }()
 
 // cRandom finds what the C library's generators keep, once a program has given
-// them a seed or used them. It answers also whether it knows them all there.
+// them a seed or used them. It answers also whether it knows them all there. In a
+// program that has only just begun the library may not have its data yet, or not know
+// where in memory it is: until then nothing can have used it.
 func (p *process) cRandom(c cLibrary) (found []target, sure bool) {
+	begun := p.writable.has(c.variables.to - 1)
 	add := func(at uint64, n int, unused []byte) {
 		if old, err := p.read(at, n); err == nil && !bytes.Equal(old, unused) {
 			found = append(found, target{kind: kindC, pid: p.pid, at: at, of: at, old: old, bytes: []span{{at, at + uint64(n)}}})
@@ -57,7 +60,7 @@ func (p *process) cRandom(c cLibrary) (found []target, sure bool) {
 	from := c.variables.from &^ 7
 	b, err := p.read(from, int(c.variables.to-from)&^7)
 	if err != nil {
-		return nil, false
+		return nil, !begun
 	}
 	w := make([]uint64, len(b)/8)
 	for i := range w {
@@ -75,6 +78,8 @@ func (p *process) cRandom(c cLibrary) (found []target, sure bool) {
 					unused = nil
 				}
 				add(table, int(words*4), unused)
+				sure = true
+			} else if words == 31 && lag == 3 && slices.ContainsFunc([]uint64{w[i], w[i+1], table, w[i+5]}, p.nowhere) { // one after the other gets it
 				sure = true
 			}
 		}
@@ -96,8 +101,12 @@ func (p *process) cRandom(c cLibrary) (found []target, sure bool) {
 	if !c.glibc {
 		sure = p.muslRandom(c, add)
 	}
-	return
+	return found, sure || !begun && len(found) == 0
 }
+
+// nowhere is whether this is what a pointer has before its library is told where in
+// memory it is: nothing, or how far into the library it points.
+func (p *process) nowhere(pointer uint64) bool { return pointer < 1<<24 && !p.writable.has(pointer) }
 
 // muslRandom finds what musl's random() and rand() keep by the variables that
 // their code refers to, and answers whether both are as it knows them.
@@ -107,7 +116,7 @@ func (p *process) muslRandom(c cLibrary, add func(at uint64, n int, unused []byt
 		return b
 	}
 	var tables, places []uint64
-	full := false
+	full, known := false, false
 	for _, at := range refers(code(c.random), c.random.from, c.variables) {
 		w, err := p.words(at, 1)
 		if err != nil || at%4 != 0 {
@@ -116,11 +125,15 @@ func (p *process) muslRandom(c cLibrary, add func(at uint64, n int, unused []byt
 		if at%8 == 0 && w[0]%4 == 0 && p.writable.has(w[0]) {
 			tables = append(tables, w[0])
 		}
+		known = known || at%8 == 0 && !p.nowhere(w[0]) && w[0]>>47 == 0 && w[0]<<32>>32 != 31
 		if n := w[0] << 32 >> 32; n < 31 {
 			places = append(places, n)
 		} else if n == 31 {
 			full = true
 		}
+	}
+	if len(tables) == 0 && !known && full && slices.Contains(places, 0) && slices.Contains(places, 3) {
+		return true
 	}
 	// Where it adds and what it adds are three words apart, round the table.
 	if len(tables) != 1 || !full || !slices.ContainsFunc(places, func(n uint64) bool { return slices.Contains(places, (n+3)%31) }) {

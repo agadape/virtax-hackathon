@@ -107,8 +107,38 @@ func TestMuslRandom(t *testing.T) {
 	if w, _ := p.words(forty8, 2); w[0]>>48 != 0xE66D || w[0]<<16 == 9<<16 || w[1] != 0xB0005DEEC {
 		t.Errorf("drand48 became %x", w)
 	}
-	put(pointer, 5)
+	put(pointer, 1<<40)
 	if _, sure := p.cRandom(c); sure {
 		t.Error("it is sure of what is not as it knows it")
+	}
+}
+
+// What the library has before it is told where in memory it is.
+func TestRandomNotBegun(t *testing.T) {
+	const code, variables, table31 = 1 << 20, 2 << 20, 2<<20 + 1024
+	p, put := memory(t)
+	glibc, musl := cLibrary{glibc: true, variables: span{variables, variables + 4096}}, cLibrary{random: span{code, code + 200}, variables: span{variables, variables + 4096}}
+	putCode(p, code, variables+640, variables+648, variables+652, variables+656)
+	for _, table := range []uint64{0, 0x0B0404} {
+		end := table
+		if table != 0 {
+			end += 31 * 4
+		}
+		put(variables+640, table, 31|3<<32, 0)
+		if found, sure := p.cRandom(musl); len(found) > 0 || !sure {
+			t.Errorf("musl with its table at %x: %v, %v", table, found, sure)
+		}
+		put(variables+640, table, table, table, 3|31<<32, 3, end)
+		if found, sure := p.cRandom(glibc); len(found) > 0 || !sure {
+			t.Errorf("glibc with its table at %x: %v, %v", table, found, sure)
+		}
+	}
+	put(variables+640, table31, table31, 0xB0404, 3|31<<32, 3, 0xB0404+31*4)
+	if found, sure := p.cRandom(glibc); len(found) > 0 || !sure {
+		t.Error("glibc with half of its pointers: ", found, sure)
+	}
+	glibc.variables = span{1 << 40, 1<<40 + 4096}
+	if found, sure := p.cRandom(glibc); len(found) > 0 || !sure {
+		t.Error("without its data: ", found, sure)
 	}
 }
