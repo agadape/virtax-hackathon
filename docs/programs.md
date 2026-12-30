@@ -28,7 +28,7 @@
 
 Not all of these are secrets. nginx's request id and the results of `RAND()` and `random()` were never meant to be. A new connection to PostgreSQL is a new process that starts afresh, so only open ones are affected.
 
-**"Its own" is said only of the value that was asked for.** 9 of the 21 programs are `protected`: all that the agent found in them was repaired. 11 are `partial`: they run, but something else in them takes randomness, and copies may still have that in common. The agent names it, and with `strict` such a copy does not run. MongoDB is `refused`. [More on the three states](how.md#when-it-does-not-know).
+**"Its own" is said only of the value that was asked for.** 9 of the 21 programs are `protected`: all that the agent found in them was repaired. 11 are `partial`: they run, but something else in them takes randomness, and copies may still have that in common. The agent names it, and with `strict` such a copy does not run. MongoDB is `refused`, unless it [starts anew](#started-anew-in-each-copy). [More on the three states](how.md#when-it-does-not-know).
 
 Languages and libraries, in [this run](https://github.com/agadape/virtax-hackathon/actions/runs/52761331860):
 
@@ -59,6 +59,16 @@ Languages and libraries, in [this run](https://github.com/agadape/virtax-hackath
 | Bun 1.5.0: `randomBytes`, new EC keys | **copied** on AMD, its own on Intel | its own |
 | Bun 1.5.0: `Math.random` | **copied** | **copied**, with a warning |
 | Bun 1.4.5: `randomUUID`, `randomInt`, `getRandomValues`, `Math.random` | **copied** | does not run |
+
+## Started anew in each copy
+
+If a program may lose what it has in memory, it can be [started anew](../README.md#when-it-cannot-repair) in each copy whenever the agent cannot repair all of it. `forkaudit check --restart` compares copies in this way. In the same run as above:
+
+| | virtax alone | with forkaudit |
+|---|---|---|
+| Deno: `randomBytes`, `randomUUID`, `randomInt`, `getRandomValues`, new EC keys, `Math.random` | **copied** | its own |
+| MongoDB 8: session id | **copied** | its own |
+| .NET 10: `RandomNumberGenerator`, new EC keys, `new Random()`, `Random.Shared` | **copied** | its own |
 
 ## What the agent says of 42 popular images
 
