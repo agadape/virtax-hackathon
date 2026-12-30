@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha1"
 	"encoding/binary"
 	"fmt"
@@ -53,11 +54,15 @@ func TestSHA1PRNG(t *testing.T) {
 		what         string
 		at, mark     uint64
 		stack        []uint64 // of the thread that it is left to
+		given        uint64   // of the bytes it had ready, 4 when it is not said
 		found, inUse bool
 	}{
 		{what: "free", at: javaHeap + 1024, mark: 1, found: true},
 		{what: "that seeds the others", at: javaHeap + 256, mark: 1, found: true},
 		{what: "in use", at: javaHeap + 1024, mark: javaStack + 64, found: true, inUse: true},
+		{what: "in the middle of many bytes", at: javaHeap + 1024, mark: javaStack + 64, given: 52, found: true, inUse: true},
+		{what: "in the middle of many bytes, in a new Java", at: javaHeap + 1024, mark: 8 << 3, given: 1000, found: true, inUse: true},
+		{what: "with more given than it can count", at: javaHeap + 1024, mark: 8 << 3, given: 1 << 31},
 		{what: "in use, in a new Java", at: javaHeap + 1024, mark: 8 << 3, found: true, inUse: true},
 		{what: "left behind while in use", at: javaHeap + 1024, mark: javaStack + 72, found: true},
 		{what: "left behind longer ago", at: javaHeap + 1024, mark: javaStack - 64, found: true},
@@ -73,7 +78,7 @@ func TestSHA1PRNG(t *testing.T) {
 		put(javaNames+1024+64, 7) // a lock that a thread has
 		put(javaStack+64, 1, 1<<40)
 		put(javaStack-64, 1)
-		state, ready := putSHA1(put, c.at, c.mark, 4)
+		state, ready := putSHA1(put, c.at, c.mark, cmp.Or(c.given, 4))
 		was, _ := p.read(c.at, 256)
 		found := p.scanAll()
 		if (len(found) == 1) != c.found {
@@ -116,6 +121,28 @@ func TestSHA1PRNG(t *testing.T) {
 		spoil(put, javaHeap+1024)
 		if found := p.scanAll(); len(found) != 0 {
 			t.Error(what, "was found")
+		}
+	}
+	// One that has no state yet matters when a thread is about to give it some.
+	for _, class := range []uint64{512, 640} {
+		for mark, want := range map[uint64]bool{1: false, javaStack + 64: true, javaStack + 72: false} {
+			p, put := putJava(t)
+			put(javaStack+64, 1, 1<<40)
+			if put(javaHeap+1024, mark, 512, javaHeap>>3); class == 640 {
+				put(javaHeap+1024, mark, 640, 1<<31-1, 0, 0)
+			}
+			if class == 512 && mark != 1 { // as the agent leaves one: what it had ready is still there
+				putSHA1(put, javaHeap+1024, mark, 0)
+				put(javaHeap+1024+16, javaHeap>>3)
+			}
+			one, ok := p.javaAt(javaHeap+1024, uint32(class))
+			if ok || one.kind == "" {
+				t.Errorf("one of class %d without a state is %v, %q", class, ok, one.kind)
+			}
+			p.stateless = []target{one}
+			if got := p.javaSeeded([]thread{{sp: javaStack}}, [][]uint64{nil}); got != want {
+				t.Errorf("one of class %d with the mark %x: about to get a state is %v", class, mark, got)
+			}
 		}
 	}
 	p, put := putJava(t)
@@ -423,12 +450,53 @@ func (p *process) scanAll() (found []target) {
 }
 
 // javaRing is a program that writes all it gets from a SHA1PRNG round and round into
-// a file, and what those that were found would have given next.
+// a file, and the SHA1PRNGs that it has.
 type javaRing struct {
 	file  string
 	from  int64
-	never [][]byte
-	about []string
+	last  []byte // what was written before that
+	all   []sha1Seen
+	again string // what else a second look found, when the first may have missed it
+	live  bool   // a thread was in one
+}
+
+// sha1Seen is one, as it was.
+type sha1Seen struct {
+	state []byte
+	found bool
+	about string
+}
+
+const (
+	ringSize = 1 << 20
+	ringDraw = 100 // bytes at a time
+)
+
+// sha1Before is the state of a SHA1PRNG before it gave this, as Java adds them: byte by
+// byte, each with its sign.
+func sha1Before(state, gave []byte) []byte {
+	was, carry := make([]byte, sha1Length), 1
+	for i := range was {
+		was[i] = byte(int(state[i]) - int(gave[i]) - carry)
+		carry = (int(int8(was[i])) + int(int8(gave[i])) + carry) >> 8
+	}
+	return was
+}
+
+// gave is whether one with this state has given that.
+func (s sha1Seen) gave(that []byte) bool {
+	one := sha1.Sum(sha1Before(s.state, that))
+	return bytes.Equal(one[:], that)
+}
+
+// part is what the ring has from there on.
+func (r javaRing) part(from int64) []byte {
+	b := make([]byte, sha1Length)
+	if f, err := os.Open(r.file); err == nil {
+		f.ReadAt(b, 8+from)
+		f.Close()
+	}
+	return b
 }
 
 func javaRunning(held map[int][]target) (all []javaRing) {
@@ -443,19 +511,54 @@ func javaRunning(held map[int][]target) (all []javaRing) {
 			f.ReadAt(next, 0)
 			f.Close()
 			r.from = int64(binary.LittleEndian.Uint64(next))
+			sure := false
+			r.last = r.part(max(0, r.from-sha1Length))
 			for _, t := range targets {
 				if state, err := p.read(t.java.state, sha1Length); t.kind == kindSHA1PRNG && err == nil {
-					gives := sha1.Sum(state)
-					r.never = append(r.never, gives[:])
 					lock, _ := p.read(t.java.object, 32)
-					r.about = append(r.about, fmt.Sprintf("in use %v, seeds %v, at %x: % x", t.live, t.java.seeds, t.java.object, lock))
+					one := sha1Seen{state, true, fmt.Sprintf("in use %v, seeds %v, at %x: % x", t.live, t.java.seeds, t.java.object, lock)}
+					sure, r.live = sure || one.gave(r.last), r.live || t.live
+					r.all = append(r.all, one)
 				}
+			}
+			if !sure {
+				r.lookAgain(p, targets)
 			}
 			all = append(all, r)
 		}
 		p.mem.Close()
 	}
 	return
+}
+
+// lookAgain collects what the agent does not take for a SHA1PRNG though it is of that
+// class, without what usually says which pages are there.
+func (r *javaRing) lookAgain(p *process, targets []target) {
+	g := &guard{libraries: map[string]library{}}
+	g.learnMakers()
+	if g.judge(p); p.java == nil {
+		return
+	}
+	again, read, err := p.scan()
+	r.again = fmt.Sprintf("found %v, and then %v in %d MB, %v", count(targets), count(again), read>>20, err)
+	for _, s := range p.writable {
+		for at := s.from; at < s.to; at += page {
+			w, err := p.words(at, page/8)
+			for i, v := range w {
+				o := at + uint64(i)*8 - 8
+				if err != nil || uint32(v) != p.java.sha1 || slices.ContainsFunc(targets, func(t target) bool { return t.java.object == o }) {
+					continue
+				}
+				b, wrong := p.read(o, 40)
+				array := p.java.objects.address(binary.LittleEndian.Uint32(b[p.java.fields["state"]:]))
+				state, _ := p.read(array+16, sha1Length)
+				head, _ := p.read(array, 16)
+				_, whole := p.read(o, 256)
+				_, now := p.javaAt(o, uint32(v))
+				r.all = append(r.all, sha1Seen{state, false, fmt.Sprintf("at %x of %x-%x, taken now %v, %v, %v: % x, its state % x", o, s.from, s.to, now, wrong, whole, b, head)})
+			}
+		}
+	}
 }
 
 func (r javaRing) lost() (n int) {
@@ -465,7 +568,7 @@ func (r javaRing) lost() (n int) {
 	}
 	defer f.Close()
 	time.Sleep(3 * time.Millisecond)
-	next, size := make([]byte, 8), int64(1<<20)
+	next, size := make([]byte, 8), int64(ringSize)
 	f.ReadAt(next, 0)
 	to := int64(binary.LittleEndian.Uint64(next))
 	part := func(from, to int64) []byte { // what is beyond it was written long before
@@ -477,12 +580,39 @@ func (r javaRing) lost() (n int) {
 	if to < r.from {
 		parts = [][]byte{part(r.from, size), part(0, to)}
 	}
-	for i, never := range r.never {
+	for _, one := range r.all {
+		if !one.found {
+			continue
+		}
+		never := sha1.Sum(one.state)
 		for _, b := range parts {
-			if at := bytes.Index(b, never); at >= 0 {
+			if at := bytes.Index(b, never[:]); at >= 0 {
 				n++
-				fmt.Printf("SOAK a SHA1PRNG went on from what it had, %d bytes later (%s)\n", at, r.about[i])
+				fmt.Printf("SOAK a SHA1PRNG went on from what it had, %d bytes later (%s)\n", at, one.about)
 			}
+		}
+	}
+	// The busiest must be among them. What it gave last is at the end of the ring, or
+	// is one of the parts of what was on its way there.
+	if r.again == "" || r.live || to == r.from || r.from < sha1Length || r.from+2*ringDraw > size {
+		return
+	}
+	gave := [][]byte{r.last}
+	for at := int64(0); at < ringDraw; at += sha1Length {
+		gave = append(gave, r.part(r.from+at))
+	}
+	if !bytes.Equal(r.part(r.from-sha1Length), r.last) { // it went all the way round since
+		return
+	}
+	is := func(s sha1Seen) bool { return slices.ContainsFunc(gave, s.gave) }
+	if slices.ContainsFunc(r.all, func(s sha1Seen) bool { return s.found && is(s) }) {
+		return
+	}
+	n++
+	fmt.Printf("SOAK MISSED: the busiest SHA1PRNG was not among those that were %s\n", r.again)
+	for _, s := range r.all {
+		if is(s) {
+			fmt.Printf("SOAK MISSED it was %s\n", s.about)
 		}
 	}
 	return

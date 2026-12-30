@@ -207,8 +207,10 @@ func (p *process) uses(threads []thread, found []target) (use string) {
 	if p.java != nil && p.moves() {
 		use = "Java was moving its objects"
 	}
-	if !p.javaHolds(threads, stacks, found) {
+	if !p.javaHolds(threads, stacks, append(slices.Clip(found), p.stateless...)) {
 		use = "a thread did not say what it had in hand"
+	} else if p.java != nil && p.javaSeeded(threads, stacks) {
+		use = "a generator of Java's was about to get its first seed"
 	}
 	if used, sure := p.playsUsed(threads, stacks, found); !sure {
 		use = "a thread did not say what it had in hand"

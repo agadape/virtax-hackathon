@@ -76,6 +76,7 @@ type process struct {
 	twisted    []string     // files that take randomness for nothing else, as far as one sees
 	strangers  []string     // variables that may be a library's, with random bytes it keeps ready
 	static     bool         // it brings all its code, and nothing shows what that does
+	stateless  []target     // generators of Java's that have no state yet
 	doubted    atomic.Bool  // it may have a Random of Java's whose state is not where it was
 	playing    atomic.Int64 // how many of Java's generators for play it has
 	unread     []string     // files it runs code from that cannot be read

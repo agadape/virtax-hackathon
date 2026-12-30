@@ -39,6 +39,8 @@ const precautions = [
   ["a counter of the program's is taken for the state of a Random of Java's", "javaplay.go", "other != nil && other.Load()", "other == nil && false", "TestJavaPlays"],
   ["what a Random of Java's has of its own number is taken for another that has it", "javaplay.go", "if n := j.objects.number(v); uint64(n) != v {", "if n := j.objects.number(v); true {", "TestJavaPlays"],
   ["a Random of Java's is written over though it is another by now", "javaplay.go", "if !again || p.half(s.object+8) != s.class {", "if false && again {", "TestJavaPlays"],
+  ["nobody looks whether a generator of Java's is about to get its first seed", "java.go", "return slices.ContainsFunc(p.stateless, func(t target) bool { return p.javaUses(t, threads, stacks) })", "return false", "TestSHA1PRNG"],
+  ["a SHA1PRNG of Java's that is in the middle of many bytes is taken for none", "java.go", "given > sha1Length && b[0]&7 == 1", "given > sha1Length", "TestSHA1PRNG"],
   ["a SHA1PRNG of Java's is written over though it changed", "java.go", "b, err := p.read(j.object+8, len(t.old)); err != nil || !bytes.Equal(b, t.old)", "b, err := p.read(j.object+8, len(t.old)); err != nil || b == nil", "TestSHA1PRNG"],
   ["a key that a thread is making goes unnoticed", "threads.go", "case slices.ContainsFunc(places, p.keys.has) || !p.node && slices.ContainsFunc(stack, p.keys.has):", "case false:", "TestUses"],
   ["a thread in Rust's ChaCha goes unnoticed", "threads.go", "case slices.ContainsFunc(places, p.mixers.has):", "case false:", "TestUses"],

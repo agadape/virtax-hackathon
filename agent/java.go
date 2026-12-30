@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -369,7 +370,8 @@ func (p *process) sha1Array(n uint32) (uint64, bool) {
 }
 
 // javaAt is the generator whose object is here, when its class is one of those. What
-// was moved from here is still found, and is not one any more.
+// was moved from here is still found, and is not one any more. One that has no state
+// yet is none either, but it comes with its kind: a thread may be about to give it some.
 func (p *process) javaAt(at uint64, class uint32) (t target, ok bool) {
 	j := p.java
 	if j.plays != nil && j.plays.near[nearly(class)] {
@@ -386,15 +388,20 @@ func (p *process) javaAt(at uint64, class uint32) (t target, ok bool) {
 	}
 	half := func(field string) uint32 { return binary.LittleEndian.Uint32(b[j.fields[field]:]) }
 	if class != j.sha1 {
-		if b[j.fields["instantiated"]] != 1 || int32(half("reseedInterval")) <= 0 { // it has no state yet, or it is none
+		if b[j.fields["instantiated"]] > 1 || int32(half("reseedInterval")) <= 0 {
 			return
 		}
 		where := at + j.fields["reseedCounter"]
-		return target{kind: kindDRBG, pid: p.pid, at: where, of: at, old: b[8:12], java: javaState{object: at}}, true
+		return target{kind: kindDRBG, pid: p.pid, at: where, of: at, old: b[8:12], java: javaState{object: at}}, b[j.fields["instantiated"]] == 1
 	}
 	state, has := p.sha1Array(half("state"))
 	remainder, ready := p.sha1Array(half("remainder"))
-	if !has || !ready && half("remainder") != 0 || half("digest") == 0 || half("remCount") > sha1Length {
+	if half("state") == 0 && (ready || half("remainder") == 0) && half("remCount") == 0 && half("digest") != 0 {
+		return target{kind: kindSHA1PRNG, pid: p.pid, at: at, of: at, old: b[8:32], java: javaState{object: at}}, false
+	}
+	// While it gives out bytes it counts all of them, and only then takes away whole states.
+	given := half("remCount")
+	if !has || !ready && half("remainder") != 0 || half("digest") == 0 || given > sha1Length && b[0]&7 == 1 || given > math.MaxInt32 {
 		return
 	}
 	return target{kind: kindSHA1PRNG, pid: p.pid, at: at, of: at, old: b[8:32], java: javaState{at, state, remainder, at == j.seeder}, bytes: []span{{state, state + sha1Length}}}, true
@@ -488,6 +495,12 @@ func (p *process) javaUses(t target, threads []thread, stacks [][]uint64) bool {
 		}
 	}
 	return false
+}
+
+// javaSeeded is whether a thread was about to give one its first state. Its seed is on
+// the way then, and would be the same in every copy.
+func (p *process) javaSeeded(threads []thread, stacks [][]uint64) bool {
+	return slices.ContainsFunc(p.stateless, func(t target) bool { return p.javaUses(t, threads, stacks) })
 }
 
 // workers are the threads that move Java's objects while all others wait. In Java 8

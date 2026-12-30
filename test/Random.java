@@ -94,15 +94,15 @@ public class Random {
     ring.order(ByteOrder.LITTLE_ENDIAN);
     final int[] at = {0};
     busy("hot", (i, line) -> {
-      byte[] b = new byte[20]; // as many as SHA-1 gives at a time
-      for (int n = 0; n < 2000; n++) {
+      byte[] b = new byte[100]; // so that it is often in the middle of giving some
+      for (int n = 0; n < 400; n++) {
         sha.nextBytes(b);
         if (at[0] + b.length > size) at[0] = 0;
         ring.position(8 + at[0]);
         ring.put(b);
         ring.putLong(0, at[0] += b.length);
       }
-      if (i % 20 == 0) line.append("hot.SHA1PRNG " + hex(sha) + " " + i + "\n");
+      if (i % 20 == 0) line.append("hot.SHA1PRNG " + hex(b) + " " + i + "\n");
     });
     // As Tomcat does it: who needs an id takes one that is free, or a new one.
     final Queue<SecureRandom> pool = new ConcurrentLinkedQueue<>();

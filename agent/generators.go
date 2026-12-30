@@ -95,6 +95,10 @@ func (p *process) scan() ([]target, uint64, error) {
 			if p.java != nil && i > 0 && uint32(v) != 0 { // an object's class is its second word
 				if t, ok := p.javaAt(b.at+uint64(i-1)*8, uint32(v)); ok && t.kind != kindJavaRandom {
 					add(t)
+				} else if !ok && (t.kind == kindSHA1PRNG || t.kind == kindDRBG) {
+					mu.Lock()
+					p.stateless = append(p.stateless, t)
+					mu.Unlock()
 				} else if ok && p.playing.Add(1) <= mostLeft {
 					mu.Lock()
 					plays = append(plays, t)
