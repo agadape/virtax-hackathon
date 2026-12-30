@@ -1,0 +1,30 @@
+# One program copied into eight in the middle of its work: a search, and a language
+# model that writes a story. Do the copies go on alike?
+name: eight
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  eight:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/virtax
+      - name: The model
+        run: |
+          docker build --progress plain -t localhost:5000/story:1 -f cli/demo/eight/story.Dockerfile cli/demo/eight
+          docker push -q localhost:5000/story:1
+      - name: Copy each into eight
+        run: |
+          . ~/virtax/env
+          node cli/demo/eight.js "$IP:5000/story:1" | tee told
+      - if: always()
+        run: |
+          { echo '```'; grep -v ^JSON told; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+          grep ^JSON told | cut -c6- >eight.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: eight, path: eight.jsonl }

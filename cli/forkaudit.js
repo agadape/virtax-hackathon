@@ -8,13 +8,15 @@ import { anyPort } from "./ports.js";
 import { subject } from "./programs.js";
 import { table } from "./table.js";
 
-const usage = `usage: forkaudit check <image>... [--ask <command>] [--command <command>] [--env NAME=value]... [--ports] [--json] [--keep <file>]
+const usage = `usage: forkaudit check <image>... [--ask <command>] [--command <command>] [--env NAME=value]... [--ports] [--restart] [--json] [--keep <file>]
          finds the random values that copies of a machine have in common, with and
-         without the agent. A plain node, python, golang, ruby, php or bun image is
+         without the agent. A plain node, python, golang, ruby, php, bun or deno image is
          given a program that uses every generator it has, and some programs that many
          people run are known, such as redis. Any other is asked at its ports for what
          a new visitor gets there: over HTTP, TLS, SSH, or as MySQL and Redis greet.
          Better is to say what to ask, with --ask. --ports asks also a known one so.
+         --restart lets a program that the agent cannot repair wholly start anew in
+         each copy, with what is on its disk, instead of refusing or warning.
          --keep adds all answers to a file, a line for each image.
        forkaudit report <machine>...
          tells what the agent in each machine found and did, and ends with 1 if
@@ -28,7 +30,7 @@ async function checkAll(client, images, options) {
   for (const image of images) try {
     const known = subject(image, options), about = { ...known, ask: known.ask ?? anyPort(client, (doors) => say(`${image}: asks ${doors}`)) }, one = (guarded) => {
       say(`${image}: a machine, 3 forks of it and one started afresh, ${guarded ? "with" : "without"} the agent ...`);
-      return check(client, { ...about, guarded });
+      return check(client, { ...about, guarded, restart: guarded && options.restart });
     };
     const found = { image, alone: await one(false), ...(guards ? { guarded: await one(true) } : {}) };
     const names = Object.keys(found.alone.values), last = (found.guarded ?? found.alone).values;
@@ -46,7 +48,7 @@ async function checkAll(client, images, options) {
 
 let given;
 try {
-  given = parseArgs({ allowPositionals: true, options: { ask: { type: "string" }, command: { type: "string" }, env: { type: "string", multiple: true }, ports: { type: "boolean" }, json: { type: "boolean" }, keep: { type: "string" } } });
+  given = parseArgs({ allowPositionals: true, options: { ask: { type: "string" }, command: { type: "string" }, env: { type: "string", multiple: true }, ports: { type: "boolean" }, restart: { type: "boolean" }, json: { type: "boolean" }, keep: { type: "string" } } });
 } catch (error) { console.error(`${error.message}\n${usage}`); process.exit(2); }
 const { values: options, positionals: [command, ...rest] } = given;
 if (options.env) options.env = Object.fromEntries(options.env.map((e) => [e.split("=")[0], e.slice(e.indexOf("=") + 1)]));

@@ -34,6 +34,8 @@ type config struct {
 	// What becomes of the application in a copy that must not run: with "end" it is
 	// ended, and else it stays frozen, so that one can look at it.
 	Refused string `json:"refused"`
+	// Whether each copy gets a machine-id and SSH host keys of its own.
+	Identity bool `json:"identity"`
 }
 
 // report is what the agent did, for the host and for people.
@@ -58,6 +60,9 @@ type report struct {
 	ScanMs    float64        `json:"scanMs"`
 	ReseedMs  float64        `json:"reseedMs"`
 	RepairMs  float64        `json:"repairMs"`
+	// What of the machine's identity was made anew in this copy, and how long it took.
+	Identity   map[string]int `json:"identity,omitempty"`
+	IdentityMs float64        `json:"identityMs,omitempty"`
 }
 
 type guard struct {
@@ -368,7 +373,7 @@ func (g *guard) afterFork() {
 	}
 	g.repairHeld()
 	g.outlastJava()
-	if g.report.State == "refused" {
+	if g.report.State == "refused" || !g.becomeAnother() {
 		return
 	}
 	if err := thaw(); err != nil {

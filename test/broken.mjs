@@ -49,6 +49,11 @@ const precautions = [
   ["numpy's generator is taken though its state does not point to itself", "numpy.go", "(s[0] == at+16 || s[0] == at+24) && s[0]%16 == 0", "s[0]%8 == 0 && p.writable.has(s[0])", "TestNumpy"],
   ["settings wait until the memory is looked through, and virtax does not tell of the copy", "guard.go", "	g.configMu.Lock()\n	g.config, g.given = c, true", "	g.mu.Lock()\n	g.mu.Unlock()\n	g.configMu.Lock()\n	g.config, g.given = c, true", "TestConfigure"],
   ["settings from before count for more than those of now", "comeback.go", "if !g.given {", "if true {", "TestConfigure"],
+  ["a server's process that serves someone is taken for the one that waits", "identity.go", "if end < 0 {\n\t\t\treturn nil\n\t\t}", "if end < 0 {\n\t\t\tend = len(args)\n\t\t}", "TestListener"],
+  ["a host key is renewed though a certificate names it", "identity.go", "return errors.New(\"there is a certificate for it, which another key would not have\")", "", "TestRenewKeys"],
+  ["a link in the program's files leads into the agent's", "identity.go", "if strings.HasPrefix(to, \"/\") {\n\t\t\tat = \".\"\n\t\t}", "", "TestHostKeys|TestRenewIDs"],
+  ["the SSH server's own settings are not read", "identity.go", "p.configured(value, 0, add)", "", "TestHostKeys"],
+  ["nobody says that an SSH server's keys were not found", "identity.go", "if before == 0 && len(all) == 0 {", "if false && before == 0 {", "TestHostKeys"],
   ["the agent reads a page of virtax's that it does not know", "comeback.go", " || number.Uint32(b[8:]) != 1 {", " {", "TestSign"],
 ];
 

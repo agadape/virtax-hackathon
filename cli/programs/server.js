@@ -1,4 +1,4 @@
-// Answers each request with a new value from every generator of Node's or Bun's.
+// Answers each request with a new value from every generator of Node's, Bun's or Deno's.
 const c = require("node:crypto");
 const make = {
   "crypto.randomBytes": () => c.randomBytes(16).toString("hex"),

@@ -26,6 +26,7 @@ export function table({ image, alone, guarded }) {
     row(image, "virtax alone", guarded && "with forkaudit"),
     ...names.map((name) => row(`  ${name}`, words[alone.values[name]?.verdict], words[guarded?.state === "refused" ? "refused" : guarded?.values[name]?.verdict])),
     ...gather([...(guarded?.refusals ?? []), ...(guarded?.warnings ?? [])]).map((said) => `  ! ${said}`),
+    ...(guarded?.state === "ended" ? ["  ! the program was started anew in each copy, and has there only what was on its disk"] : []),
     ...(missed.length ? [`  ! the agent said nothing of ${missed.join(", ")}: it does not know what makes them`] : []),
   ];
 }

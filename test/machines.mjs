@@ -16,6 +16,10 @@ const node = (image, env = {}, first = "") => ({ image: from(image), command: ke
 const python = (image, env = {}) => ({ image: from(image), command: keep('python -c "$SRC"'), env: { SRC: pyApp, ...env } });
 const LATE = { LATE: "1" }; // the program makes its first random value after the snapshot
 const STRANGER = "cp /bin/busybox /tmp/busybox-stranger; /tmp/busybox-stranger sleep 9999 & "; // a program the agent does not know
+const AGAIN = { config: { strict: true, refused: "end" }, whenItEnds: "restart", states: ["ended"] };
+// What a machine shows of itself: which each must have shown after the snapshot.
+const SHOWN = { "machine-id": "session", "ssh-ed25519": "server", "ssh-rsa": "server", "ecdsa-sha2-nistp256": "server", login: "server" };
+const ssh = (on) => ({ image: `${process.env.IP}:5000/ssh-${on}:1`, command: keep("sh /ssh.sh"), env: {}, states: ["protected", "partial"], shows: Object.entries(SHOWN).map(([what, who]) => `${who}.${what}`) });
 const cases = [
   { name: "bytes26 without agent", ...node("node:26-alpine", { SRC: bytesApp }), agent: false, states: ["copied"] },
   ...[20, 22, 24, 26].map((v) => ({ name: `bytes${v}`, ...node(`node:${v}-alpine`, { SRC: bytesApp }), states: ["protected", "partial"] })),
@@ -70,6 +74,15 @@ const cases = [
   { name: "python3.12 openssl3.0", ...python("python:3.12-slim-bookworm") },
   { name: "python3.9 openssl1.1", ...python("python:3.9-slim-bullseye"), states: ["refused"] },
   { name: "python3.9 started again", ...python("python:3.9-slim-bullseye"), config: { refused: "end" }, whenItEnds: "restart", states: ["ended"] },
+  // What the agent cannot repair is started anew in each copy, if its owner wants that.
+  { name: "deno", image: "docker.io/denoland/deno:latest", command: keep('deno eval "$SRC"'), env: { SRC: source("deno.js") }, states: ["refused"] },
+  { name: "deno started again", image: "docker.io/denoland/deno:latest", command: keep('deno eval "$SRC"'), env: { SRC: source("deno.js") }, ...AGAIN },
+  { name: "bun 1.4.5 started again", image: "docker.io/oven/bun:1.4.5-alpine", command: keep('bun -e "$SRC"'), env: { SRC: source("bun.js") }, ...AGAIN },
+  { name: "dotnet 10.0-alpine started again", image: `${process.env.IP}:5000/dotnet-10.0-alpine:1`, command: keep("dotnet /app/random.dll ticks"), env: {}, ...AGAIN },
+  ...["debian", "alpine"].flatMap((on) => [
+    { name: `ssh ${on} copied`, ...ssh(on), kept: Object.keys(SHOWN) },
+    { name: `ssh ${on} identity`, ...ssh(on), config: { identity: true }, identity: { "machine-id": 1, "ssh-host-key": 3 } },
+  ]),
 ];
 const devices = () => [client.machine.device.net({ name: "eth0", network })];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -110,6 +123,7 @@ async function test(t, say, made) {
     if (wrong) problems.push(`the program in machine ${i}: ${wrong.slice(0, 1500)}`);
     if (Boolean(why) !== (i > 0 && states.includes("refused"))) problems.push(`machine ${i} says ${why || "nothing of why it does not run"}`);
   }
+  if (t.shows) await sleep(6000); // to log in takes longer than to make a number
   const runs = [];
   for (const m of machines) runs.push(await lines(m));
   let same = 0;
@@ -126,6 +140,7 @@ async function test(t, say, made) {
     const r = told[i + 1] = await report(client, f);
     say(`fork ${i}`, JSON.stringify(r));
     if (!states.includes(r.state)) problems.push(`fork ${i} is ${r.state}`);
+    if (JSON.stringify(r.identity) !== JSON.stringify(t.identity)) problems.push(`fork ${i} has made anew ${JSON.stringify(r.identity)}`);
   }
 
   // What was begun before the snapshot may have been made before it too.
@@ -161,6 +176,7 @@ async function test(t, say, made) {
   others = others.filter((one) => !left.includes(one));
   if ((total("copied", others) > 0) !== states.includes("copied")) problems.push(`${total("copied", others)} copied values`);
   if (t.kept && !total("copied", kept)) problems.push("what was to be kept was not");
+  for (const label of t.shows ?? []) runs.forEach((r, i) => { if (!r.slice(news[i]).some((l) => l.startsWith(`${label} `))) problems.push(`machine ${i} did not show ${label}`); });
   runs.forEach((r, i) => {
     const ran = r.length > news[i], should = i === 0 || !states.includes("refused");
     if (ran !== should) problems.push(`machine ${i} ${ran ? "ran" : "did not run"}`);

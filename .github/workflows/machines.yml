@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        only: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["node26,!late,!stranger,!keys,!starting,!big,!debian", "node26 late,node26 stranger,node26 keys", "node26 starting,node26 debian", "node26 big", "node24,node22", "node20", "python3.15,python3.12,python3.9", "python3.14", "rust", "java", "go-,cpp", "ruby,php,numpy", "bytes20,bytes22", "bytes24,bytes26", "disk", "bun", "chromium", "dotnet"]') }}
+        only: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["node26,!late,!stranger,!keys,!starting,!big,!debian", "node26 late,node26 stranger,node26 keys", "node26 starting,node26 debian", "node26 big", "node24,node22", "node20", "python3.15,python3.12,python3.9", "python3.14", "rust", "java", "go-,cpp", "ruby,php,numpy", "bytes20,bytes22", "bytes24,bytes26", "disk", "bun", "chromium", "dotnet", "deno", "ssh"]') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -47,6 +47,14 @@ jobs:
       - name: Images of a program in Rust, of one in Java and of one in C#
         if: contains(matrix.only, 'rust') || contains(matrix.only, 'java') || contains(matrix.only, 'dotnet')
         run: bash test/images.sh ${{ contains(matrix.only, 'rust') && 'rust-alpine rust-debian rust-old' || contains(matrix.only, 'dotnet') && 'dotnet-8.0 dotnet-10.0-alpine' || 'java-8-jre java-17-jre-alpine java-25-jre-alpine' }}
+
+      - name: Images of an SSH server
+        if: contains(matrix.only, 'ssh')
+        run: |
+          for base in debian:trixie-slim alpine:3.23; do
+            docker build --progress plain --build-arg base=$base -t localhost:5000/ssh-${base%%:*}:1 -f test/ssh.Dockerfile test
+            docker push -q localhost:5000/ssh-${base%%:*}:1
+          done
 
       - name: Fork real machines
         timeout-minutes: 20

@@ -160,7 +160,8 @@ func (g *guard) settle() {
 	log.Print(strings.Join(slices.Concat([]string{g.report.State}, g.report.Refusals, g.report.Warnings), "; "))
 	if g.forked && g.report.State == "refused" {
 		tellOwner("forkaudit: this copy does not run: " + strings.Join(g.report.Refusals, "; ") + "\n")
-		if g.settings().Refused == "end" {
+		// Started anew, it would show what it finds in its files.
+		if g.settings().Refused == "end" && g.becomeAnother() {
 			if err := end(); err != nil {
 				g.refuse("the application cannot be ended: %v", err)
 			} else {

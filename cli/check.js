@@ -25,7 +25,7 @@ const told = (before, after, fresh) => {
 };
 
 /** Runs the whole comparison on real machines, with the agent in them or without. `ask` is a command, or answers itself with the values of a machine. */
-export async function check(client, { image, command, env = {}, ask, guarded, forks = 3, asks = 5, patience = 120_000 }) {
+export async function check(client, { image, command, env = {}, ask, guarded, restart, forks = 3, asks = 5, patience = 120_000 }) {
   const made = [], from = [], said = new Map(), done = new AbortController();
   let point;
   const keep = async (machine) => { made.push(await machine); return machine; };
@@ -59,11 +59,11 @@ export async function check(client, { image, command, env = {}, ask, guarded, fo
   };
   const several = async (machine) => { const all = []; for (let i = 0; i < asks; i++) all.push(await again(machine)); return all; };
   try {
-    const services = guarded ? [{ service: SERVICE, config: {} }] : [];
+    const services = guarded ? [{ service: SERVICE, config: restart ? { strict: true, refused: "end" } : {} }] : [];
     // Each has a disk of its own. They are made one after the other: two made of one
     // image at the same time can spoil it in virtax, and then no machine starts from it.
     while (from.length < 2) from.push(await within(300, "to make a disk of the image", client.image.oci(image)));
-    const boot = (name, i) => keep(within(120, "to start a machine", start(client, { name, from: from[i], env, services, cpus: 2, memory: GiB(2), ...(command ? { command } : {}) })));
+    const boot = (name, i) => keep(within(120, "to start a machine", start(client, { name, from: from[i], env, services, cpus: 2, memory: GiB(2), ...(command ? { command } : {}), ...(restart ? { whenItEnds: "restart" } : {}) })));
     const booted = await Promise.allSettled(["source", "afresh"].map(boot)), failed = booted.find((b) => b.reason);
     if (failed) throw failed.reason; // only now is every machine known that has to go again
     const [source, afresh] = booted.map((b) => b.value);
@@ -78,11 +78,12 @@ export async function check(client, { image, command, env = {}, ask, guarded, fo
     // Where there is much memory, the agent goes on looking through it in the copy.
     const settled = async (m) => { for (;; await sleep(500)) { const told = await report(client, m); if (told.state !== "held") return told; } };
     const agent = guarded ? await within(120, "the agent's work", Promise.all(copies.map(settled))) : [];
-    const refused = agent.find((r) => ["refused", "ended"].includes(r.state));
+    const refused = agent.find((r) => r.state === "refused" || (r.state === "ended" && !restart)), anew = agent.some((r) => r.state === "ended");
     if (refused) return { state: "refused", refusals: refused.refusals ?? [], warnings: refused.warnings ?? [], values: {}, answers: told(before, [], fresh) };
     const after = [];
+    if (anew) await Promise.all(copies.map(ready)); // the program begins again there
     for (const m of [source, ...copies]) after.push(await several(m));
-    return { state: agent[0]?.state ?? "alone", warnings: agent[0]?.warnings ?? [], values: compare(before, after, fresh), answers: told(before, after, fresh) };
+    return { state: anew ? "ended" : agent[0]?.state ?? "alone", warnings: anew ? [] : agent[0]?.warnings ?? [], values: compare(before, after, fresh), answers: told(before, after, fresh) };
   } catch (error) {
     for (const machine of made) if ((await client.machine.get(machine).catch(() => ({}))).phase === "stopped") await lives(machine); // then that is why
     throw error;

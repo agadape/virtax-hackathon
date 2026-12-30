@@ -8,6 +8,7 @@ const at = "http://127.0.0.1:8080", fetched = `'fetch("${at}").then(async (a) =>
 const runtimes = [
   { image: /(^|\/)node(:|@|$)/, source: "server.js", run: 'exec node -e "$PROGRAM"', ask: `node -e ${fetched}` },
   { image: /(^|\/)bun(:|@|$)/, source: "server.js", run: 'exec bun -e "$PROGRAM"', ask: `bun -e ${fetched}` },
+  { image: /(^|\/)deno(:|@|$)/, source: "server.js", run: 'exec deno eval --ext=cjs "$PROGRAM"', ask: `deno eval ${fetched}` },
   { image: /(^|\/)python(:|@|$)/, source: "server.py", run: 'exec python -c "$PROGRAM"', ask: `python -c 'import urllib.request as u; print(u.urlopen("${at}").read().decode())'` },
   { image: /(^|\/)golang(:|@|$)/, source: "server.go", run: 'cd /tmp && printf %s "$PROGRAM" > main.go && go build -o server main.go && exec ./server', ask: `wget -qO- ${at} || curl -fsS ${at}` },
   { image: /(^|\/)ruby(:|@|$)/, source: "server.rb", run: 'exec ruby -e "$PROGRAM"', ask: `ruby -rnet/http -e 'puts Net::HTTP.get(URI("${at}"))'` },

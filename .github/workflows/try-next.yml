@@ -1,0 +1,61 @@
+name: try-next
+on: { push: { branches: [next] } }
+permissions: { contents: read }
+concurrency: { group: try-next, cancel-in-progress: true }
+jobs:
+  code:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.25", cache: false }
+      - run: cd agent && gofmt -d . ; go vet . && CGO_ENABLED=0 go test -v -run 'Listener|Renew|HostKeys|Configure' . ; test -z "$(gofmt -l .)"
+      - run: cd cli && node --test
+      - run: node test/broken.mjs
+  ssh:
+    strategy: { fail-fast: false, matrix: { on: [debian, alpine] } }
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/virtax
+      - run: |
+          base=${{ matrix.on == 'debian' && 'debian:trixie-slim' || 'alpine:3.23' }}
+          docker build --progress plain --build-arg base=$base -t localhost:5000/ssh-${{ matrix.on }}:1 -f test/ssh.Dockerfile test
+          docker push -q localhost:5000/ssh-${{ matrix.on }}:1
+          . ~/virtax/env; ln -s ../cli/node_modules test/node_modules
+          node test/machines.mjs "ssh ${{ matrix.on }}"
+  again:
+    strategy: { fail-fast: false, matrix: { only: ["deno", "bun 1.4.5", "dotnet 10.0-alpine started"] } }
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/virtax
+      - if: contains(matrix.only, 'dotnet')
+        run: bash test/images.sh dotnet-10.0-alpine
+      - run: |
+          . ~/virtax/env; ln -s ../cli/node_modules test/node_modules
+          node test/machines.mjs "${{ matrix.only }}"
+  restart:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/virtax
+      - run: bash test/images.sh dotnet-10.0-alpine
+      - run: |
+          . ~/virtax/env
+          node test/check.mjs restart
+  eight:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/virtax
+      - run: |
+          docker build --progress plain -t localhost:5000/story:1 -f cli/demo/eight/story.Dockerfile cli/demo/eight
+          docker push -q localhost:5000/story:1
+      - run: |
+          . ~/virtax/env
+          node cli/demo/eight.js "$IP:5000/story:1"

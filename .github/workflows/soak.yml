@@ -7,7 +7,7 @@ on:
       long: { description: "How long for each program", default: "2m" }
   push:
     branches: [main]
-    paths: ["agent/**", "cli/**", "test/app.js", "test/plain.js", "test/hot.js", "test/keys.*", "test/pools.js", "test/libraries.Dockerfile", "test/random*", "test/twister.cpp", "test/rust*", "test/rust/**", "test/random.go", "test/go.Dockerfile", "test/Random.java", "test/java.Dockerfile", "test/images.sh", "test/start.js", "test/bun.js", "test/chrome.js", "test/glib.py", "test/dotnet/**", "test/apache.sh", "test/broken.mjs", "test/app.py", "test/disk.sh", "test/programs.sh", "test/soak.sh", ".github/workflows/soak.yml"]
+    paths: ["agent/**", "cli/**", "test/app.js", "test/plain.js", "test/hot.js", "test/keys.*", "test/pools.js", "test/libraries.Dockerfile", "test/random*", "test/twister.cpp", "test/rust*", "test/rust/**", "test/random.go", "test/go.Dockerfile", "test/Random.java", "test/java.Dockerfile", "test/images.sh", "test/start.js", "test/bun.js", "test/chrome.js", "test/glib.py", "test/deno.js", "test/dotnet/**", "test/apache.sh", "test/broken.mjs", "test/app.py", "test/disk.sh", "test/programs.sh", "test/soak.sh", ".github/workflows/soak.yml"]
 permissions:
   contents: read
 concurrency:

@@ -19,6 +19,10 @@ const cases = [
   { image: "oven/bun:1.4.5-alpine", copied: ["Math.random"], state: "refused" },
   { image: `${process.env.IP}:5000/libraries:1`, ask: `node -e 'fetch("http://127.0.0.1:8080").then(async (a) => console.log(await a.text()))'`,
     copied: ["nanoid 3", "nanoid 5", "nanoid 6", "uuid 8 v4", "uuid 11 v4", "uuid 11 v7", "uuid 14 v7", "uid", "socket.io session"], state: "protected" },
+  // What the agent cannot repair wholly is started anew in each copy.
+  { part: "restart", image: "denoland/deno:latest", given: ["--restart"], copied: node.copied, state: "ended" },
+  { part: "restart", image: "mongo:8", given: ["--restart"], copied: ["session"], state: "ended" },
+  { part: "restart", image: `${process.env.IP}:5000/dotnet-10.0-alpine:1`, ask: "cat /tmp/values", given: ["--restart"], copied: ["RandomNumberGenerator", "new Random()"], state: "ended" },
   // On Intel BoringSSL mixes in what the processor gives, so that only Math.random is copied there.
   ...["160", "143"].map((version) => ({ image: `${process.env.IP}:5000/chromium-${version}:1`, copied: ["page.Math.random", "worker.Math.random"], state: "partial",
     ask: `node -e 'fetch("http://127.0.0.1:8080").then(async (a) => console.log(JSON.stringify(Object.fromEntries((await a.text()).split("\\n").filter((l) => l && !l.includes(".data ")).map((l) => l.split(" "))))))'` })),
