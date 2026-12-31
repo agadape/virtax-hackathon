@@ -131,7 +131,7 @@ Use it from 1.4.1 on: 1.4.0 [kept the old keys of some servers](docs/limits.md#t
 ```toml
 [[cluster.guest_services]]
 name = "forkaudit"
-image = "ghcr.io/agadape/forkaudit:1.4.0"
+image = "ghcr.io/agadape/forkaudit:1.4.1"
 command = ["/agent"]
 hooks = ["before-capture", "after-start-from-point", "after-wake"]
 ```
@@ -144,9 +144,9 @@ vx disk wait "$BOOT"
 M=$(vx machine create "$BOOT" --name app --service forkaudit --wait --json | jq -r .id)
 ```
 
-The image is for x86-64, and nothing is in it but the agent. It was built from the tag [`v1.4.0`](https://github.com/agadape/virtax-hackathon/tree/v1.4.0) by [this run](https://github.com/agadape/virtax-hackathon/actions/runs/52783514830), and a number is never given twice. It was [added in this way](https://github.com/agadape/virtax-hackathon/actions/runs/52784117329) to a cluster that had none, and the whole proof ran with it there, and so did the cases with Java, .NET, Go, C++, Ruby, PHP, numpy, Bun, Deno and SSH.
+The image is for x86-64, and nothing is in it but the agent. It was built from the tag [`v1.4.1`](https://github.com/agadape/virtax-hackathon/tree/v1.4.1) by [this run](https://github.com/agadape/virtax-hackathon/actions/runs/52875870236), and a number is never given twice. It was [added in this way](https://github.com/agadape/virtax-hackathon/actions/runs/52876491178) to a cluster that had none, and the whole proof ran with it there, and so did the cases with Java, .NET, Go, C++, Ruby, PHP, numpy, Bun, Deno and SSH.
 
-**Do not use 1.2.0 or older.** They kill programs in .NET, and may break some in Go: [what was wrong](docs/limits.md#the-older-images).
+**Do not use 1.2.0 or older.** They kill programs in .NET, and may break some in Go. All before 1.4.1 can miss a busy `SHA1PRNG` of Java's: [what was wrong](docs/limits.md#the-older-images).
 
 To build it yourself instead, for a registry that your workers can reach:
 
