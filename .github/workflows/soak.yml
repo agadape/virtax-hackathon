@@ -7,7 +7,7 @@ on:
       long: { description: "How long for each program", default: "2m" }
   push:
     branches: [main]
-    paths: ["agent/**", "cli/**", "test/app.js", "test/plain.js", "test/hot.js", "test/keys.*", "test/pools.js", "test/libraries.Dockerfile", "test/random*", "test/twister.cpp", "test/rust*", "test/rust/**", "test/random.go", "test/go.Dockerfile", "test/Random.java", "test/java.Dockerfile", "test/images.sh", "test/start.js", "test/bun.js", "test/chrome.js", "test/glib.py", "test/deno.js", "test/dotnet/**", "test/apache.sh", "test/broken.mjs", "test/app.py", "test/disk.sh", "test/programs.sh", "test/soak.sh", ".github/workflows/soak.yml"]
+    paths: ["agent/**", "cli/**", "test/app.js", "test/plain.js", "test/hot.js", "test/keys.*", "test/pools.js", "test/refill.js", "test/libraries.Dockerfile", "test/random*", "test/twister.cpp", "test/rust*", "test/rust/**", "test/random.go", "test/go.Dockerfile", "test/Random.java", "test/java.Dockerfile", "test/images.sh", "test/start.js", "test/bun.js", "test/chrome.js", "test/glib.py", "test/deno.js", "test/dotnet/**", "test/apache.sh", "test/broken.mjs", "test/app.py", "test/disk.sh", "test/programs.sh", "test/soak.sh", ".github/workflows/soak.yml"]
 permissions:
   contents: read
 concurrency:
@@ -103,6 +103,7 @@ jobs:
           - { image: "python:3.15-slim", program: app.py }
           - { image: python-cryptography, program: app.py }
           - { image: "node:26-alpine", program: pools.js, how: HOT=1 }
+          - { image: "node:22-alpine", program: refill.js, how: FINDS=undici }
           - { image: "redis:8-alpine", program: programs.sh, how: FINDS=redis }
           - { image: "redis:7-bookworm", program: programs.sh, how: FINDS=redis }
           - { image: "valkey/valkey:9-alpine", program: programs.sh, how: FINDS=redis }

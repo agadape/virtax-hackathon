@@ -41,7 +41,7 @@ func TestSoak(t *testing.T) {
 	g.learnMakers() // as the agent does before anyone takes a snapshot
 	numbers := regexp.MustCompile(`process \d+|at [0-9a-f]+|go-rand:\d+`)
 	told := map[string]bool{}
-	seen, rounds, refused, looks, live, lost, held, amid := map[string]int{}, 0, 0, 0, 0, 0, 0, 0
+	seen, rounds, refused, looks, live, lost, held, amid, refilled := map[string]int{}, 0, 0, 0, 0, 0, 0, 0, 0
 	var freeze, scan, repair, longest float64
 	type place struct {
 		pid  int
@@ -51,23 +51,27 @@ func TestSoak(t *testing.T) {
 	before, given := map[place][2]uint64{}, map[place][2]uint64{}
 	// each calls visit with what a generator's next values come from: the state of
 	// Math.random, or the first bytes of a cache of Node's that is not used up.
-	each := func(visit func(of place, from [2]uint64)) {
+	// Some say that none of it is used before they fill it: then filling is where it is.
+	each := func(visit func(of place, from [2]uint64, filling uint64)) {
 		for pid, targets := range g.byProcess() {
 			p, err := open(pid)
 			if err != nil {
 				t.Fatal(err)
 			}
 			for _, target := range targets {
-				from := target.state
+				from, filling := target.state, uint64(0)
 				if target.kind != kindV8 {
 					used, err := p.words(target.at, 1)
 					if len(target.bytes) == 0 || err != nil || used[0] == target.spent {
 						continue
 					}
 					from = target.bytes[0].from
+					if target.live && used[0] == 0 {
+						filling = from
+					}
 				}
 				if w, err := p.words(from, 2); err == nil {
-					visit(place{pid, target.kind, target.at}, [2]uint64{w[0], w[1]})
+					visit(place{pid, target.kind, target.at}, [2]uint64{w[0], w[1]}, filling)
 				}
 			}
 			p.mem.Close()
@@ -79,6 +83,7 @@ func TestSoak(t *testing.T) {
 		var java []javaRing
 		var tables, numpy, ofBun []target
 		var plays []playing
+		var refills []newBytes
 		g.hold(start.Add(hookBudget))
 		if g.report.State == "held" {
 			for pid := range g.busy {
@@ -90,12 +95,14 @@ func TestSoak(t *testing.T) {
 				}
 			}
 			tests := 0 // each may take 50 ms
-			each(func(of place, now [2]uint64) {
+			each(func(of place, now [2]uint64, filling uint64) {
 				old, known := before[of]
 				switch {
 				case !known:
 				case of.kind != kindV8:
-					if now == old {
+					if now == old && filling != 0 {
+						refills = append(refills, newBytes{of.pid, of.at, filling, old})
+					} else if now == old {
 						lost++
 					}
 				case now != given[of] && tests < 4:
@@ -106,7 +113,7 @@ func TestSoak(t *testing.T) {
 				}
 			})
 			clear(before)
-			each(func(of place, now [2]uint64) { before[of] = now })
+			each(func(of place, now [2]uint64, _ uint64) { before[of] = now })
 			for _, target := range g.held {
 				if target.live && target.kind == kindInt {
 					live++
@@ -136,11 +143,20 @@ func TestSoak(t *testing.T) {
 			}
 			plays = playsWere(g.byProcess())
 			g.held = slices.DeleteFunc(g.held, func(t target) bool { return *without == "all" || slices.Contains(strings.Split(*without, ","), t.kind) })
+			g.held = slices.DeleteFunc(g.held, func(t target) bool { // the program itself must do it
+				return slices.ContainsFunc(refills, func(r newBytes) bool { return r.pid == t.pid && r.count == t.at })
+			})
 			g.repairHeld()
-			each(func(of place, now [2]uint64) { given[of] = now })
+			each(func(of place, now [2]uint64, _ uint64) { given[of] = now })
 		}
 		if err := thaw(); err != nil {
 			t.Fatal(err)
+		}
+		for _, r := range refills {
+			refilled++
+			if !r.comes() {
+				lost++
+			}
 		}
 		for _, r := range rust {
 			lost += r.lost()
@@ -171,10 +187,42 @@ func TestSoak(t *testing.T) {
 		fmt.Printf("SOAK it was held %d times, %d of them while a key was being made\n", held, amid)
 	}
 	fmt.Printf("SOAK %d rounds, %d refused, %d repairs lost, %d under a thread in the module, %.1f looks each; on average freeze %.1f ms, scan %.1f ms, repair %.1f ms; longest %.1f ms\n", rounds, refused, lost, live, float64(looks)/n, freeze/n, scan/n, repair/n, longest)
+	if refilled > 0 {
+		fmt.Printf("SOAK %d times a library had said that none of its bytes is used, and was about to make them\n", refilled)
+	}
 	for what, times := range seen {
 		fmt.Printf("SOAK %5d x %s\n", times, what)
 	}
 	if refused+lost > 0 || amid*10 > held { // another thread takes a moment to begin with a key, and to say that it is made
 		t.Fail()
 	}
+}
+
+// newBytes are on their way to a cache that says none of it is used, and still has the old ones.
+type newBytes struct {
+	pid         int
+	count, from uint64
+	old         [2]uint64
+}
+
+// comes is whether the program, let go on, takes new bytes before it uses any.
+func (r newBytes) comes() bool {
+	p, err := open(r.pid)
+	if err != nil {
+		return false
+	}
+	defer p.mem.Close()
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Microsecond) {
+		used, err := p.words(r.count, 1) // before the bytes: it counts on only after they are there
+		if err != nil {
+			return false
+		}
+		if now, err := p.words(r.from, 2); err != nil || [2]uint64{now[0], now[1]} != r.old {
+			return err == nil
+		}
+		if used[0] != 0 {
+			return false
+		}
+	}
+	return false
 }
