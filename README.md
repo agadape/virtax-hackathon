@@ -13,7 +13,7 @@ That is part of [a run on GitHub](https://github.com/agadape/virtax-hackathon/ac
 | | virtax alone | with forkaudit |
 |---|---|---|
 | 21 well-known programs, as they are published | in 15 of them copies gave the same new password, token or id | in none. MongoDB's do not run, or start anew |
-| new values from copies in 66 cases on real machines | | 6,519,978, none of them copied |
+| new values from copies in 66 cases on real machines | | 6,403,382, none of them copied |
 
 [The raw answers](evidence/) are here, and `node evidence/verify.mjs` counts them again without the checker.
 
@@ -66,7 +66,7 @@ Where copies are to repeat what the source does, [`keep`](#use-it-in-a-cluster) 
 
 ## Prove it
 
-**On GitHub, without a server.** Fork this repository, open Actions and allow workflows there, choose `prove` and press "Run workflow". It turns a fresh runner into a virtax cluster of one, does what the picture above shows, and then compares what copies of five programs give, with virtax alone and with forkaudit. It took 5 to 13 minutes each time, and ends with `PROVEN` or with what was not. [This is what it looks like](https://github.com/agadape/virtax-hackathon/actions/runs/52761331353).
+**On GitHub, without a server.** Fork this repository, open Actions and allow workflows there, choose `prove` and press "Run workflow". It turns a fresh runner into a virtax cluster of one, does what the picture above shows, and then compares what copies of five programs give, with virtax alone and with forkaudit. It took 5 to 13 minutes each time, and ends with `PROVEN` or with what was not. [This is what it looks like](https://github.com/agadape/virtax-hackathon/actions/runs/52864991684).
 
 **On a computer of your own**, with Ubuntu 26.04, KVM, 8 GB of memory, 32 GB free on the disk and a user with `sudo` without a password, that you can throw away afterwards, for it installs virtax and changes the network settings. Ubuntu 24.04 does as well, with a kernel of 6.17 or later, such as that of `linux-generic-hwe-24.04`, and Node 22 or later. So does a machine of [boxd](https://boxd.sh) as it comes. The script looks for all of that before it installs anything:
 
@@ -114,15 +114,15 @@ vx machine create "$BOOT" --service forkaudit --when-it-ends restart \
   --config 'forkaudit={"strict":true,"refused":"end"}'
 ```
 
-So copies of Deno, MongoDB and .NET's `Random` have [nothing in common either](https://github.com/agadape/virtax-hackathon/actions/runs/52761331860). `forkaudit check --restart` compares them in this way.
+So copies of Deno, MongoDB and .NET's `Random` have [nothing in common either](https://github.com/agadape/virtax-hackathon/actions/runs/52864991368). `forkaudit check --restart` compares them in this way.
 
 ### A machine-id and SSH host keys of its own
 
-Random state is not all that tells one machine from another. A copy also has the `/etc/machine-id` of its source, and the same SSH host keys: whoever holds one copy can pass for all others. With `{"identity": true}` each copy gets its own before anything of the application runs there. The keys have the kind, strength, owner and rights of the old ones. OpenSSH's server reads them again before it takes another connection, and sessions that are open stay open. This took 0.1 to 0.6 s in [the test](https://github.com/agadape/virtax-hackathon/actions/runs/52761331789).
+Random state is not all that tells one machine from another. A copy also has the `/etc/machine-id` of its source, and the same SSH host keys: whoever holds one copy can pass for all others. With `{"identity": true}` each copy gets its own before anything of the application runs there. The keys have the kind, strength, owner and rights of the old ones. OpenSSH's server reads them again before it takes another connection, and sessions that are open stay open. This took 0.1 to 0.8 s in [the test](https://github.com/agadape/virtax-hackathon/actions/runs/52864992625).
 
 It is off unless you ask, for whoever goes back to an earlier point may want the machine to be known by the same key as before. A key with a certificate, and one that is encrypted, the agent cannot replace. Then the copy does not run.
 
-This came with 1.4.0.
+Use it from 1.4.1 on: 1.4.0 [kept the old keys of some servers](docs/limits.md#the-older-images).
 
 ## Use it in a cluster
 
@@ -195,10 +195,10 @@ On real machines of virtax 0.1.25, on GitHub's free runners. [Each run, and what
 
 | | |
 |---|---|
-| [`machines`](https://github.com/agadape/virtax-hackathon/actions/runs/52761331789) | 76 cases on real machines, each with a source and three copies. All 76 went as expected, and the agent named every value that was copied, or had been told to leave it |
-| [`soak`](https://github.com/agadape/virtax-hackathon/actions/runs/52771678202) | running programs held, repaired and let go 183,476 times, while they made 98 million values. None crashed, no value came twice |
-| [`broken.mjs`](test/broken.mjs) | takes 46 of the agent's precautions out, one at a time. The tests noticed each |
-| [`check`](https://github.com/agadape/virtax-hackathon/actions/runs/52761331860), [`census`](https://github.com/agadape/virtax-hackathon/actions/runs/52761331527) | what copies have in common, as above, and in 40 checks of plain runtimes, libraries and other servers |
+| [`machines`](https://github.com/agadape/virtax-hackathon/actions/runs/52864992625) | 76 cases on real machines, each with a source and three copies. All 76 went as expected, and the agent named every value that was copied, or had been told to leave it |
+| [`soak`](https://github.com/agadape/virtax-hackathon/actions/runs/52872354702) | running programs held, repaired and let go 187,920 times, while they made 108 million values. None crashed, no value came twice |
+| [`broken.mjs`](test/broken.mjs) | takes 55 of the agent's precautions out, one at a time. The tests noticed each |
+| [`check`](https://github.com/agadape/virtax-hackathon/actions/runs/52864991368), [`census`](https://github.com/agadape/virtax-hackathon/actions/runs/52864992572) | what copies have in common, as above, and in 40 checks of plain runtimes, libraries and other servers |
 | [`two-servers`](test/two-servers/result.txt) | copies on another server than the snapshot, on two machines of boxd |
 
 A program stands still while its machine is captured, with virtax alone too. With the agent that takes nearly twice as long: 0.19 s instead of 0.10 s for a small Node program, 2.0 s instead of 1.0 s with 2 GB in use. In a copy the repair takes 0.04 s.
