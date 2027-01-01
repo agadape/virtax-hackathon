@@ -17,7 +17,7 @@ That is part of [a run on GitHub](https://github.com/agadape/virtax-hackathon/ac
 
 [The raw answers](evidence/) are here, and `node evidence/verify.mjs` counts them again without the checker.
 
-This is not a bug in virtax. It tells the kernel of each copy that it was copied, and the kernel then takes fresh randomness. But many programs ask the kernel once and go on from memory of their own, and nothing tells them.
+This is not a bug in virtax. It tells the kernel of each copy that it was copied, and the kernel then takes fresh randomness. But many programs ask the kernel once and go on from memory of their own, and nothing tells them. [virtax's guide](https://docs.virtax.dev/build/fork#watch-out-for) now warns of it, and advises to read from the kernel or to start the program again. forkaudit is for the programs where you can do neither.
 
 Outside of virtax the gap is open as well. [Agent Substrate](https://github.com/agent-substrate/substrate/pull/1524), which runs agents in small machines, now reseeds the kernel of a restored one, and leaves what programs hold to the programs. [PandaStack](https://www.pandastack.ai/blog/snapshot-clone-randomness-problem-explained/), which copies machines too, describes the same and leaves it to whoever writes the application.
 
@@ -191,12 +191,13 @@ The service takes four settings, as in `--config 'forkaudit={"strict":true}'`. `
 
 ## How it was tested
 
-On real machines of virtax 0.1.25, on GitHub's free runners. [Each run, and what the agent costs](docs/tests.md).
+On real machines of virtax 0.1.25, on GitHub's free runners. On 1 January the same agent passed again on virtax 0.1.29: [all 76 cases](https://github.com/agadape/virtax-hackathon/actions/runs/53072750427), and [the proof](https://github.com/agadape/virtax-hackathon/actions/runs/53072747212). [Each run, and what the agent costs](docs/tests.md).
 
 | | |
 |---|---|
 | [`machines`](https://github.com/agadape/virtax-hackathon/actions/runs/52864992625) | 76 cases on real machines, each with a source and three copies. All 76 went as expected, and the agent named every value that was copied, or had been told to leave it |
 | [`soak`](https://github.com/agadape/virtax-hackathon/actions/runs/52872354702) | running programs held, repaired and let go 187,920 times, while they made 108 million values. None crashed, no value came twice |
+| [`clones`](https://github.com/agadape/virtax-hackathon/actions/runs/53074702111) | whole machines: 1,211,597 copies of Redis, nginx, Tomcat, Node and Python, each asked as soon as it ran. All gave values of their own: of 314 million, none came twice. In each the program was the one that had been copied, with what it had in memory |
 | [`broken.mjs`](test/broken.mjs) | takes 55 of the agent's precautions out, one at a time. The tests noticed each |
 | [`check`](https://github.com/agadape/virtax-hackathon/actions/runs/52864991368), [`census`](https://github.com/agadape/virtax-hackathon/actions/runs/52864992572) | what copies have in common, as above, and in 40 checks of plain runtimes, libraries and other servers |
 | [`two-servers`](test/two-servers/result.txt) | copies on another server than the snapshot, on two machines of boxd |
@@ -226,7 +227,7 @@ Other entries of this hackathon met it as well, and some set out to solve it or 
 - [vxmeta](https://github.com/Pradumnasaraf/vxmeta) gives a copy of a cloud machine its own machine-id, SSH host keys and host name, a second or more after it wakes up, and reseeds its kernel. It is made for machines set up by cloud-init, and leaves the programs' own generators.
 - [brink](https://github.com/ericxu1070/brink) searches for rare failures by copying a program just before them, so its copies need luck of their own. It has the program take a new seed when it gets a signal.
 
-What I did not find anywhere is a tool that repairs programs as they are, in every copy and before they run there, without losing what they have in memory, or a list of which well-known programs are affected. This is both, together with a check that anyone can run on a program of their own.
+What I did not find anywhere is a tool that repairs programs as they are, in every copy and before they run there, without losing what they have in memory. This is one, together with a check that anyone can run on a program of their own.
 
 Everything here was written during the hackathon, from 22 December 2026 on. The agent uses only Go's standard library, and the host tool only virtax's SDK.
 
