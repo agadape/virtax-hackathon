@@ -5,5 +5,5 @@
   "type": "module",
   "bin": { "forkaudit": "./forkaudit.js" },
   "engines": { "node": ">=22" },
-  "dependencies": { "virtax": "0.1.25" }
+  "dependencies": { "virtax": "0.1.29" }
 }

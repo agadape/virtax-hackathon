@@ -5,7 +5,7 @@
 # What a program needs to reach the cluster is then in ~/virtax/env.
 set -euo pipefail
 cd "$(dirname "$0")"
-: "${VIRTAX_VERSION:=0.1.25}" # the release that all was tried on
+: "${VIRTAX_VERSION:=0.1.29}" # the release that all was tried on
 export VIRTAX_VERSION
 releases=https://storage.googleapis.com/virtax-releases
 say() { printf '\n== %s\n' "$*"; }
