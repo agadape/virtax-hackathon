@@ -26,7 +26,7 @@ const programs = {
   redis: { image: "redis:8-alpine", command: "exec redis-server --save '' --appendonly no", process: "redis-server",
     leave: (m) => `redis-cli set memory ${m} && redis-cli eval "for i = 1, 100000 do redis.call('set', 'k' .. i, i) end return 1" 0`,
     ask: `echo "$(redis-cli get memory) $(redis-cli dbsize) $(redis-cli info server | grep '^run_id' | tr -d '\\r')"; yes 'acl genpass' | head -200 | redis-cli` },
-  node: { image: "node:26-alpine", command: 'exec node -e "$PROGRAM"', env: { PROGRAM: nodeApp }, process: "node",
+  node: { image: "node:26-alpine", command: 'exec node -e "$PROGRAM"', env: { PROGRAM: nodeApp }, process: "node|MainThread|node-MainThread",
     leave: (m) => http(`wget -qO- http://127.0.0.1:8080/${m}`), ask: http("wget -qO- http://127.0.0.1:8080/") },
   python: { image: "python:3.14-alpine", command: 'exec python -c "$PROGRAM"', env: { PROGRAM: pythonApp }, process: "python",
     leave: (m) => http(`wget -qO- http://127.0.0.1:8080/${m}`), ask: http("wget -qO- http://127.0.0.1:8080/") },
@@ -46,7 +46,7 @@ async function run(m, command) {
   return Buffer.from(output).toString();
 }
 // The processes, each with the moment it began: a program that was started again has others.
-const processes = `awk '$2 == "(${program.process})" { printf "%s/%s ", $1, $22 }' /proc/[0-9]*/stat; echo`;
+const processes = `awk '$2 ~ /^[(](${program.process})[)]$/ { printf "%s/%s ", $1, $22 }' /proc/[0-9]*/stat; echo`;
 async function ask(m) {
   const [same, memory, ...values] = (await run(m, `${processes}; ${program.ask}`)).split("\n");
   return { was: `${same}${memory}`, values: values.filter(Boolean) };
