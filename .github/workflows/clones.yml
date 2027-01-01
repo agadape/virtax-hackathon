@@ -8,6 +8,7 @@ on:
       minutes: { description: "How long on each runner", default: "3" }
       times: { description: "Runners for each program, as a list", default: "[1]" }
       parallel: { description: "Copies at once", default: "6" }
+      chain: { description: "Go on from one in so many copies, 0 for never", default: "0" }
 permissions:
   contents: read
 
@@ -27,7 +28,7 @@ jobs:
         run: |
           . ~/virtax/env
           ln -s ../cli/node_modules test/node_modules
-          node test/clones.mjs ${{ matrix.program }} ${{ inputs.minutes }} ${{ inputs.parallel }}
+          node test/clones.mjs ${{ matrix.program }} ${{ inputs.minutes }} ${{ inputs.parallel }} ${{ inputs.chain }}
       - if: always()
         run: df -h / | tail -1; free -m | head -2; ls -la values-* | head
       - uses: actions/upload-artifact@v4
@@ -43,6 +44,6 @@ jobs:
         with: { pattern: "clones-*", path: all }
       - run: |
           cat all/*/*.json >clones.jsonl
-          jq -sc 'def sum(f): map(f) | add; group_by(.program)[], . | { programs: (map(.program) | unique | join(",")), runners: length, copies: sum(.copies), repaired: sum(.repaired), intact: sum(.intact), failed: sum(.failed), values: sum(.values), repeated: sum(.repeated), longest: (map(.firstAnswerMs.longest) | max) }' clones.jsonl | tee -a $GITHUB_STEP_SUMMARY
+          jq -sc 'def sum(f): map(f) | add; group_by(.program)[], . | { programs: (map(.program) | unique | join(",")), runners: length, copies: sum(.copies), generations: (map(.generations) | max), repaired: sum(.repaired), intact: sum(.intact), failed: sum(.failed), values: sum(.values), repeated: sum(.repeated), longest: (map(.firstAnswerMs.longest) | max) }' clones.jsonl | tee -a $GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4
         with: { name: clones, path: clones.jsonl }

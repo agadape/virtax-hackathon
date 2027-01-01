@@ -1,13 +1,15 @@
 // Copy after copy of one running program, for as long as it is given. Each copy is asked at
 // once, without waiting for the agent to say that it is done. Every value must be new, and
 // the program must be the one that was copied: the same processes, with what they had in memory.
+// With a number as the last argument, one in so many copies is itself copied from then on, so
+// that the copies are children, grandchildren and so on of the first machine.
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { connect } from "virtax";
 import { fork, report, start, within } from "../cli/guard.js";
 
-const [name, minutes = "3", parallel = "6"] = process.argv.slice(2);
+const [name, minutes = "3", parallel = "6", chain = "0"] = process.argv.slice(2);
 const http = (ask) => `i=0; until ${ask}; do i=$((i+1)); [ $i -gt 100 ] && exit 1; sleep 0.1; done`;
 const nodeApp = `const c = require("crypto"); let memory; require("http").createServer((q, a) => { if (q.url !== "/") memory = q.url.slice(1);
   let s = memory + "\\n"; for (let i = 0; i < 100; i++) s += c.randomUUID() + "\\n" + c.randomBytes(16).toString("hex") + "\\n" + Math.random() + Math.random() + "\\n"; a.end(s); }).listen(8080)`;
@@ -80,7 +82,7 @@ async function remove(m) {
 }
 
 async function captured(guarded) {
-  const source = await start(client, { name: `${name} ${guarded ? "with" : "without"}`, from: await client.image.oci(`docker.io/library/${program.image}`), command: ["sh", "-c", program.command], env: program.env ?? {}, devices: devices(), services: guarded ? [{ service: "forkaudit", config: {} }] : [] });
+  const source = await start(client, { name: `${name} ${guarded ? "with" : "without"}`, from: await client.image.oci(`docker.io/${program.image.includes("/") ? "" : "library/"}${program.image}`), command: ["sh", "-c", program.command], env: program.env ?? {}, devices: devices(), services: guarded ? [{ service: "forkaudit", config: {} }] : [] });
   await sleep(10000);
   await run(source, program.leave(randomBytes(16).toString("hex")));
   const { was, values } = await ask(source); // so that each generator is in use
@@ -90,7 +92,7 @@ async function captured(guarded) {
   return { source, point, was };
 }
 
-const file = `values-${name}`, counts = { program: name, image: program.image, copies: 0, repaired: 0, intact: 0, failed: 0, values: 0, states: {} }, took = [], problems = [];
+const file = `values-${name}`, counts = { program: name, image: program.image, copies: 0, generations: 1, repaired: 0, intact: 0, failed: 0, values: 0, states: {} }, took = [], problems = [];
 const keep = (to, owner, values) => appendFileSync(to, values.map((v) => `${v} ${owner}\n`).join(""));
 /** Counts the values that were given before. */
 function repeated(of) {
@@ -117,11 +119,27 @@ writeFileSync(file, "");
 const { source, point, was } = await captured(true), until = Date.now() + Number(minutes) * 60000;
 const fromSource = async () => { const a = await ask(source); if (a.was !== was) problems.push(`the source is another: ${a.was}`); keep(file, "source", a.values); counts.values += a.values.length; };
 await fromSource();
+// The point that copies are made from now, and how many are being made from it.
+let now = { point, copies: 0 }, taking = false;
+async function leave(of) {
+  if (--of.copies === 0 && of !== now && of.point !== point) await within(60, "an end", client.point.remove(of.point)).catch((error) => console.log(`a point is still there: ${error.message}`));
+}
+/** From here on copies are made from this copy, which goes on too and must not give what they give. */
+async function goOnFrom(m, n) {
+  now = { point: await within(120, "a point", client.machine.capture(m, {}, { wait: true })), copies: 0 };
+  counts.generations++;
+  const answer = await ask(m);
+  keep(file, `${n} again`, answer.values);
+  counts.values += answer.values.length;
+  if (answer.was !== was) problems.push(`copy ${n} is another after it was copied: ${answer.was}`);
+}
 async function one(n) {
   let m;
+  const of = now;
+  of.copies++;
   try {
     const began = Date.now();
-    m = await within(90, "a start", fork(client, point, { name: `${name} ${n}`, devices: devices() }));
+    m = await within(90, "a start", fork(client, of.point, { name: `${name} ${n}`, devices: devices() }));
     counts.copies++;
     const answer = await ask(m);
     took.push(Date.now() - began);
@@ -131,11 +149,16 @@ async function one(n) {
     const told = await within(30, "a report", report(client, m));
     counts.states[told.state] = (counts.states[told.state] ?? 0) + 1;
     if (["protected", "partial"].includes(told.state)) counts.repaired++; else problems.push(`copy ${n} is ${JSON.stringify(told)}`);
+    if (Number(chain) && n % Number(chain) === 0 && of === now && !taking) {
+      taking = true;
+      await goOnFrom(m, n).finally(() => { taking = false; });
+    }
   } catch (error) {
     counts.failed++;
     problems.push(`copy ${n}: ${error.code ?? ""} ${error.message}`);
   }
   if (m) await within(60, "an end", remove(m)).catch((error) => console.log(`copy ${n} is still there: ${error.message}`));
+  await leave(of);
 }
 let next = 0, said = Date.now();
 await Promise.all(Array.from({ length: Number(parallel) }, async () => {
