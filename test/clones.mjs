@@ -37,6 +37,29 @@ const programs = {
     command: `mkdir -p $CATALINA_HOME/webapps/ROOT; echo '<% if (request.getParameter("m") != null) application.setAttribute("m", request.getParameter("m")); %><%= application.getAttribute("m") %> <%= session.getId() %>' >$CATALINA_HOME/webapps/ROOT/index.jsp; exec catalina.sh run`,
     leave: (m) => http(`curl -sf "http://127.0.0.1:8080/?m=${m}"`), ask: "curl -sf 'http://127.0.0.1:8080/?[1-100]' | awk 'NR == 1 { print $1 } { print $2 }'" },
 };
+// Valkey is asked as Redis is, and so are the two that came from one MySQL.
+programs.valkey = { image: "valkey/valkey:9-alpine", command: programs.redis.command.replace("redis", "valkey"), process: "valkey-server",
+  leave: (m) => programs.redis.leave(m).replaceAll("redis-cli", "valkey-cli"), ask: programs.redis.ask.replaceAll("redis-cli", "valkey-cli") };
+// A table that is kept in memory only, and is empty in a server that was started again.
+const sql = (image, env, client, extra = {}) => ({ image, env, process: `${client}d`, ...extra,
+  leave: (m) => `until ${client} -h127.0.0.1 -uroot -e "create database if not exists t; create table t.m (v varchar(40)) engine=memory; insert into t.m values ('${m}')"; do sleep 1; done`,
+  ask: `${client} -h127.0.0.1 -uroot -NB t -e "select v from m; with recursive n as (select 1 as i union all select i + 1 from n where i < 150) select hex(random_bytes(16)), concat(rand(), '-', rand()) from n" | tr '\\t' '\\n'` });
+programs.mysql = sql("mysql:8.4", { MYSQL_ALLOW_EMPTY_PASSWORD: "1" }, "mysql", { command: "exec docker-entrypoint.sh mysqld" });
+programs.mariadb = sql("mariadb:11", { MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "1" }, "mariadb", { command: "install -d -o mysql /run/mysqld; exec docker-entrypoint.sh mariadbd" }); // a machine's /run is empty
+// In PostgreSQL what is asked is a connection that was open when the machine was copied, and what
+// it must remember is a setting of that connection. Autovacuum would start processes of its own.
+programs.postgres = { image: "postgres:18-alpine", env: { POSTGRES_HOST_AUTH_METHOD: "trust" }, process: "postgres",
+  command: `(until pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; done; psql -h 127.0.0.1 -U postgres -qc 'create extension if not exists pgcrypto'; mkfifo /tmp/in; exec psql -h 127.0.0.1 -U postgres -qAt <>/tmp/in) & exec docker-entrypoint.sh postgres -c autovacuum=off`,
+  leave: (m) => `until [ -p /tmp/in ]; do sleep 1; done; echo "set my.memory = '${m}';" >/tmp/in`,
+  ask: String.raw`o=/tmp/$(cat /proc/sys/kernel/random/uuid); printf '%s\n' "\\o $o.part" "select current_setting('my.memory');" "select unnest(array[gen_random_uuid()::text, encode(gen_random_bytes(16), 'hex'), random()::text || random()::text]) from generate_series(1, 100);" "\\o" "\\! mv $o.part $o" >/tmp/in; until [ -s $o ]; do sleep 0.05; done; cat $o; rm $o` };
+const rubyApp = `require "socket"; require "openssl"
+memory, own = nil, Random.new
+server = TCPServer.new("0.0.0.0", 8080)
+loop { c = server.accept; path = c.gets.to_s.split[1].to_s; while (l = c.gets) && l != "\\r\\n"; end
+  memory = path[1..] if path.size > 1
+  s = ([memory.to_s] + Array.new(100) { ["%032x" % rand(2**128), "%032x" % own.rand(2**128), OpenSSL::Random.random_bytes(16).unpack1("H*")] }).join("\\n") + "\\n"
+  c.write("HTTP/1.0 200 OK\\r\\nContent-Length: #{s.bytesize}\\r\\n\\r\\n" + s); c.close }`;
+programs.ruby = { image: "ruby:4.0-alpine", command: 'exec ruby -e "$PROGRAM"', env: { PROGRAM: rubyApp }, process: "ruby", leave: programs.node.leave, ask: programs.node.ask };
 const program = programs[name], client = await connect(), network = await client.network.get(process.env.NET);
 const devices = () => [client.machine.device.net({ name: "eth0", network })];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

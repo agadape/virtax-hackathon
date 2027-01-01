@@ -4,6 +4,7 @@ name: clones
 on:
   workflow_dispatch:
     inputs:
+      programs: { description: "Which programs, as a list", default: '["redis", "valkey", "postgres", "mysql", "mariadb", "nginx", "tomcat", "node", "python", "ruby"]' }
       minutes: { description: "How long on each runner", default: "3" }
       times: { description: "Runners for each program, as a list", default: "[1]" }
       parallel: { description: "Copies at once", default: "6" }
@@ -15,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        program: [redis, node, python, nginx, tomcat]
+        program: ${{ fromJSON(inputs.programs) }}
         time: ${{ fromJSON(inputs.times) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 350
