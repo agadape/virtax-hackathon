@@ -1,0 +1,49 @@
+# Whole machines, copied from one point over and over: each copy must give values of its own,
+# and go on with what the program had in memory. Started by hand only, for it can take hours.
+name: clones
+on:
+  workflow_dispatch:
+    inputs:
+      minutes: { description: "How long on each runner", default: "3" }
+      times: { description: "Runners for each program, as a list", default: "[1]" }
+      parallel: { description: "Copies at once", default: "6" }
+  push: # only while this is tried
+    branches: [try-clones]
+permissions:
+  contents: read
+
+jobs:
+  clones:
+    strategy:
+      fail-fast: false
+      matrix:
+        program: [redis, node, python, nginx, tomcat]
+        time: ${{ fromJSON(inputs.times || '[1]') }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/virtax
+      - name: Copy after copy
+        run: |
+          . ~/virtax/env
+          ln -s ../cli/node_modules test/node_modules
+          node test/clones.mjs ${{ matrix.program }} ${{ inputs.minutes || '3' }} ${{ inputs.parallel || '6' }}
+      - if: always()
+        run: df -h / | tail -1; free -m | head -2; ls -la values-* | head
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "clones-${{ matrix.program }}-${{ matrix.time }}", path: "clones-*.json", if-no-files-found: ignore }
+
+  total:
+    needs: clones
+    if: always()
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: "clones-*", path: all }
+      - run: |
+          cat all/*/*.json >clones.jsonl
+          jq -sc 'def sum(f): map(f) | add; group_by(.program)[], . | { programs: (map(.program) | unique | join(",")), runners: length, copies: sum(.copies), repaired: sum(.repaired), intact: sum(.intact), failed: sum(.failed), values: sum(.values), repeated: sum(.repeated), longest: (map(.firstAnswerMs.longest) | max) }' clones.jsonl | tee -a $GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with: { name: clones, path: clones.jsonl }
