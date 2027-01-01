@@ -126,8 +126,7 @@ await Promise.all(Array.from({ length: Number(parallel) }, async () => {
 counts.repeated = repeated(file);
 took.sort((a, b) => a - b);
 counts.firstAnswerMs = { middle: took[took.length >> 1], "99 of 100": took[Math.floor(took.length * 0.99)], longest: took.at(-1) };
-const disks = []; for await (const d of client.disk.list()) disks.push(d);
-counts.disksLeft = disks.length;
+counts.disksLeft = (await client.disk.list()).length;
 console.log("RESULT", JSON.stringify(counts));
 for (const p of problems) console.log("PROBLEM", p.slice(0, 1500));
 writeFileSync(`clones-${name}.json`, `${JSON.stringify(counts)}\n`);
