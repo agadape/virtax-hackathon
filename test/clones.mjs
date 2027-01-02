@@ -47,7 +47,7 @@ programs.valkey = { image: "valkey/valkey:9-alpine", command: programs.redis.com
 // A table that is kept in memory only, and is empty in a server that was started again.
 const sql = (image, env, client, extra = {}) => ({ image, env, process: `${client}d`, ...extra,
   leave: (m) => `until ${client} -h127.0.0.1 -uroot -e "create database if not exists t; create table t.m (v varchar(40)) engine=memory; insert into t.m values ('${m}')"; do sleep 1; done`,
-  ask: `${client} -h127.0.0.1 -uroot -NB t -e "select v from m; with recursive n as (select 1 as i union all select i + 1 from n where i < 150) select hex(random_bytes(16)), concat(rand(), '-', rand()) from n" | tr '\\t' '\\n'` });
+  ask: `${client} -h127.0.0.1 -uroot -NB t -e "select v from m; with recursive n as (select 1 as i union all select i + 1 from n where i < 150) select hex(random_bytes(16)), concat('rand:', rand(), '-', rand()) from n" | tr '\\t' '\\n'` });
 programs.mysql = sql("mysql:8.4", { MYSQL_ALLOW_EMPTY_PASSWORD: "1" }, "mysql", { command: "exec docker-entrypoint.sh mysqld" });
 programs.mariadb = sql("mariadb:11", { MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "1" }, "mariadb", { command: "install -d -o mysql /run/mysqld; exec docker-entrypoint.sh mariadbd" }); // a machine's /run is empty
 // In PostgreSQL what is asked is a connection that was open when the machine was copied, and what
@@ -96,10 +96,16 @@ async function captured(guarded) {
 
 const file = `values-${name}`, counts = { program: name, image: program.image, copies: 0, generations: 1, lines: 1, repaired: 0, intact: 0, failed: 0, values: 0, states: {} }, took = [], problems = [];
 const keep = (to, owner, values) => appendFileSync(to, values.map((v) => `${v} ${owner}\n`).join(""));
-/** Counts the values that were given before. */
+/**
+ * Counts the values that were given before. Those of MySQL's RAND() are counted apart: MySQL starts
+ * it for each connection from one of 2^30 seeds (THD::THD in sql_class.cc), so among n servers that
+ * have nothing in common about n^2 / 2^31 pairs give the same.
+ */
 function repeated(of) {
   execFileSync("sort", ["-S", "1G", "-k1,1", "-o", `${of}.sorted`, of], { env: { ...process.env, LC_ALL: "C" } });
-  return Number(execFileSync("awk", ["$1 \"\" == last { n++; if (n < 9) print $0, \"and\", owner >\"/dev/stderr\" } { last = $1; owner = $2 } END { print n + 0 }", `${of}.sorted`], { stdio: ["ignore", "pipe", "inherit"] }));
+  const program = `$1 "" == last { if (last ~ /^rand:/) weak++; else { n++; if (n < 9) print $0, "and", owner >"/dev/stderr" } } { last = $1; owner = $2 } END { print n + 0, weak + 0 }`;
+  const [strong, rand] = String(execFileSync("awk", [program, `${of}.sorted`], { stdio: ["ignore", "pipe", "inherit"] })).split(" ").map(Number);
+  return { repeated: strong, rand };
 }
 
 // Without the agent this must find what is copied, or it would find nothing with it either.
@@ -113,7 +119,7 @@ writeFileSync(`${file}-without`, "");
     await remove(m);
   }
   await remove(source);
-  counts.withoutAgent = { copies: 3, repeated: repeated(`${file}-without`) };
+  counts.withoutAgent = { copies: 3, ...repeated(`${file}-without`) };
   console.log("RESULT without the agent", JSON.stringify(counts.withoutAgent));
 }
 
@@ -175,11 +181,12 @@ await Promise.all(Array.from({ length: Number(parallel) }, async () => {
     if (Date.now() - said > 300000) { said = Date.now(); console.log(new Date().toISOString(), JSON.stringify(counts), `${problems.length} problems`); }
   }
 }));
-counts.repeated = repeated(file);
+Object.assign(counts, repeated(file));
+const expected = counts.copies ** 2 / 2 ** 31, pairs = counts.rand / 150;
 took.sort((a, b) => a - b);
 counts.firstAnswerMs = { middle: took[took.length >> 1], "99 of 100": took[Math.floor(took.length * 0.99)], longest: took.at(-1) };
 counts.disksLeft = (await client.disk.list()).length;
 console.log("RESULT", JSON.stringify(counts));
 for (const p of problems) console.log("PROBLEM", p.slice(0, 1500));
 writeFileSync(`clones-${name}.json`, `${JSON.stringify(counts)}\n`);
-process.exit(problems.length || counts.repeated || !counts.withoutAgent.repeated || counts.copies !== counts.intact ? 1 : 0);
+process.exit(problems.length || counts.repeated || pairs > expected + 5 * Math.sqrt(expected) + 2 || !counts.withoutAgent.repeated || counts.copies !== counts.intact ? 1 : 0);
