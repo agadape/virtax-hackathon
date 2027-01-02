@@ -2,7 +2,9 @@
 // once, without waiting for the agent to say that it is done. Every value must be new, and
 // the program must be the one that was copied: the same processes, with what they had in memory.
 // With a number as the last argument, one in so many copies is itself copied from then on, so
-// that the copies are children, grandchildren and so on of the first machine.
+// that the copies are children, grandchildren and so on of the first machine. After 50 generations
+// it begins anew from the first: virtax keeps what each wrote as a layer of its own while machines
+// beside it still run on the layers below, and a machine has 64 at most.
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, writeFileSync } from "node:fs";
@@ -92,12 +94,12 @@ async function captured(guarded) {
   return { source, point, was };
 }
 
-const file = `values-${name}`, counts = { program: name, image: program.image, copies: 0, generations: 1, repaired: 0, intact: 0, failed: 0, values: 0, states: {} }, took = [], problems = [];
+const file = `values-${name}`, counts = { program: name, image: program.image, copies: 0, generations: 1, lines: 1, repaired: 0, intact: 0, failed: 0, values: 0, states: {} }, took = [], problems = [];
 const keep = (to, owner, values) => appendFileSync(to, values.map((v) => `${v} ${owner}\n`).join(""));
 /** Counts the values that were given before. */
 function repeated(of) {
   execFileSync("sort", ["-S", "1G", "-k1,1", "-o", `${of}.sorted`, of], { env: { ...process.env, LC_ALL: "C" } });
-  return Number(execFileSync("awk", ["$1 == last { n++; if (n < 9) print $0, \"and\", owner >\"/dev/stderr\" } { last = $1; owner = $2 } END { print n + 0 }", `${of}.sorted`], { stdio: ["ignore", "pipe", "inherit"] }));
+  return Number(execFileSync("awk", ["$1 \"\" == last { n++; if (n < 9) print $0, \"and\", owner >\"/dev/stderr\" } { last = $1; owner = $2 } END { print n + 0 }", `${of}.sorted`], { stdio: ["ignore", "pipe", "inherit"] }));
 }
 
 // Without the agent this must find what is copied, or it would find nothing with it either.
@@ -120,14 +122,15 @@ const { source, point, was } = await captured(true), until = Date.now() + Number
 const fromSource = async () => { const a = await ask(source); if (a.was !== was) problems.push(`the source is another: ${a.was}`); keep(file, "source", a.values); counts.values += a.values.length; };
 await fromSource();
 // The point that copies are made from now, and how many are being made from it.
-let now = { point, copies: 0 }, taking = false;
+let now = { point, copies: 0, generation: 1 }, taking = false;
 async function leave(of) {
   if (--of.copies === 0 && of !== now && of.point !== point) await within(60, "an end", client.point.remove(of.point)).catch((error) => console.log(`a point is still there: ${error.message}`));
 }
 /** From here on copies are made from this copy, which goes on too and must not give what they give. */
 async function goOnFrom(m, n) {
-  now = { point: await within(120, "a point", client.machine.capture(m, {}, { wait: true })), copies: 0 };
-  counts.generations++;
+  const generation = now.generation + 1;
+  now = { point: await within(120, "a point", client.machine.capture(m, {}, { wait: true })), copies: 0, generation };
+  counts.generations = Math.max(counts.generations, generation);
   const answer = await ask(m);
   keep(file, `${n} again`, answer.values);
   counts.values += answer.values.length;
@@ -149,7 +152,10 @@ async function one(n) {
     const told = await within(30, "a report", report(client, m));
     counts.states[told.state] = (counts.states[told.state] ?? 0) + 1;
     if (["protected", "partial"].includes(told.state)) counts.repaired++; else problems.push(`copy ${n} is ${JSON.stringify(told)}`);
-    if (Number(chain) && n % Number(chain) === 0 && of === now && !taking) {
+    if (of === now && of.generation === 50) {
+      now = { point, copies: 0, generation: 1 };
+      counts.lines++;
+    } else if (Number(chain) && n % Number(chain) === 0 && of === now && !taking) {
       taking = true;
       await goOnFrom(m, n).finally(() => { taking = false; });
     }
